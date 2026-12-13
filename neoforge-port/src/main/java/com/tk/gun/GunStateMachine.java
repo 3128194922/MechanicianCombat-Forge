@@ -216,7 +216,7 @@ public final class GunStateMachine {
 				|| st.state == TkGun.State.AIM_ROLL
 				|| now < st.dashUntil
 				|| now < st.speedBoostUntil
-				|| now < st.armorDodgeBoostUntil
+				|| st.armorDodgeBoostActive
 				|| st.kineticSwordDodgeBoost;
 	}
 
@@ -226,12 +226,12 @@ public final class GunStateMachine {
 		// movement modifier after a completed slide and must not revive roll,
 		// aim-lock, fast-focus, or dodge-window semantics.
 		boolean want = now < st.dashUntil || now < st.speedBoostUntil
-				|| now < st.armorDodgeBoostUntil || st.kineticSwordDodgeBoost;
+				|| st.armorDodgeBoostActive || st.kineticSwordDodgeBoost;
 		// Broadcast only the authoritative dodge window. Keeping dashSyncActive
 		// tied to speedBoostUntil would make clients retain aim locks after the
 		// actual dash expired.
 		boolean dashActive = now < st.dashUntil
-				|| now < st.armorDodgeBoostUntil || st.kineticSwordDodgeBoost;
+				|| st.armorDodgeBoostActive || st.kineticSwordDodgeBoost;
 		boolean knockbackImmune = isDodgeOrDashKnockbackImmune(st, now);
 		boolean syncChanged = dashActive != st.dashSyncActive;
 		st.dashSyncActive = dashActive;

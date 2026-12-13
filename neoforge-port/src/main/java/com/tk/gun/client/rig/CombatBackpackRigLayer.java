@@ -1,7 +1,7 @@
 package com.tk.gun.client.rig;
 
 import com.tk.gun.client.CombatBackpackGeoRenderer;
-import com.tk.gun.item.CombatBackpackItem;
+import com.tk.gun.client.BackpackPlatformClientState;
 import net.minecraft.client.network.AbstractClientPlayerEntity;
 import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.render.VertexConsumer;
@@ -37,7 +37,7 @@ public final class CombatBackpackRigLayer extends GeoRenderLayer<BowgunRig> {
 		if (!(entity instanceof AbstractClientPlayerEntity player)) {
 			return;
 		}
-		ItemStack stack = CombatBackpackItem.equippedStack(player);
+		ItemStack stack = BackpackPlatformClientState.renderStack(player);
 		if (stack.isEmpty()) {
 			return;
 		}

@@ -4,6 +4,7 @@ import com.tk.gun.ArmorEquipmentTransaction;
 import com.tk.gun.ArmorHelmetController;
 import com.tk.gun.item.ArmorPartItem;
 import com.tk.gun.item.ArmorUpgradeData;
+import com.tk.gun.item.BackpackPlatform;
 import com.tk.gun.item.MechanicianArmorItem;
 import com.tk.gun.item.MechanicianArmorPiece;
 import com.tk.gun.item.MechanicianUndersuitItem;
@@ -103,6 +104,9 @@ public final class ArmorDressingStationService {
 			return false;
 		}
 		if (!hasCompleteInventorySet(player)) {
+			if (hasBackpackForModification(player)) {
+				return mountForBackpackOnly(player, station);
+			}
 			player.sendMessage(Text.translatable(
 					"message.mechaniciancombat.requires_armor_inventory"), true);
 			return false;
@@ -367,6 +371,15 @@ public final class ArmorDressingStationService {
 		return false;
 	}
 
+	/** Station position used by workstation-local controls such as backpack visibility. */
+	public static BlockPos mountedStationPos(ServerPlayerEntity player) {
+		if (!isMounted(player)) {
+			return null;
+		}
+		MountedSession mounted = MOUNTED.get(player.getUuid());
+		return mounted == null ? null : mounted.stationPos;
+	}
+
 	public static boolean isTrackedSeat(ServerWorld world, UUID seatUuid) {
 		for (MountedSession mounted : MOUNTED.values()) {
 			if (mounted.world == world && mounted.seatUuid.equals(seatUuid)) {
@@ -399,8 +412,33 @@ public final class ArmorDressingStationService {
 					returnYaw, returnPitch);
 		} else if (hasAnyInventoryArmorPart(player)) {
 			return startActiveDressing(player, station);
+		} else if (hasBackpackForModification(player)) {
+			return mountForBackpackOnly(player, station);
 		}
 		return false;
+	}
+
+	private static boolean hasBackpackForModification(
+			ServerPlayerEntity player) {
+		return BackpackPlatform.isUnlocked(player);
+	}
+
+	private static boolean mountForBackpackOnly(ServerPlayerEntity player,
+			ArmorDressingStationBlockEntity station) {
+		float returnYaw = player.getYaw();
+		float returnPitch = player.getPitch();
+		float yaw = ArmorDressingStationBlock.displayYaw(
+				station.getCachedState());
+		Vec3d position = new Vec3d(
+				station.getPos().getX() + 0.5D,
+				station.getPos().getY() + 0.125D,
+				station.getPos().getZ() + 0.5D);
+		player.teleport(player.getServerWorld(), position.x,
+				position.y, position.z,
+				java.util.Set.<PositionFlag>of(), yaw, 0.0F);
+		return mountAt(player, player.getServerWorld(),
+				station.getPos(), station, position, yaw,
+				returnYaw, returnPitch);
 	}
 
 	public static boolean unequipAtStation(ServerPlayerEntity player,
@@ -418,12 +456,9 @@ public final class ArmorDressingStationService {
 				!= ArmorDressingStationBlockEntity.Phase.ACTIVE) {
 			return false;
 		}
-		if (player.currentScreenHandler
-				instanceof com.tk.gun.screen.ArmorModificationTableScreenHandler handler) {
-			handler.flushPartSlots();
-		}
-		// Keep all installed armor sub-parts embedded inside each armor piece
-		// rather than stripping them out into separate inventory stacks.
+		// Installed modules are part of the undersuit loadout. Removing the
+		// physical suit must not silently dismantle them; only an explicit
+		// equipment-tree node click may uninstall and return a module.
 		for (EquipmentSlot slot : new EquipmentSlot[] {
 				EquipmentSlot.CHEST, EquipmentSlot.LEGS,
 				EquipmentSlot.FEET}) {
@@ -462,6 +497,7 @@ public final class ArmorDressingStationService {
 		player.closeHandledScreen();
 		player.currentScreenHandler.syncState();
 		dismount(player);
+		BackpackPlatform.markStateDirty(player);
 		com.tk.gun.ArmorAbilities.sendSnapshot(player);
 		return true;
 	}
@@ -670,6 +706,7 @@ public final class ArmorDressingStationService {
 				returnYaw, returnPitch));
 		station.finishDressing(seat.getUuid());
 		broadcastMount(stationPos, player.getId(), true, world);
+		BackpackPlatform.broadcastState(player);
 		return true;
 	}
 

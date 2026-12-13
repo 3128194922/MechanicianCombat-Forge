@@ -63,15 +63,14 @@ public final class ArmorDressingStationRenderer
 			bone.setScaleY(scale);
 			bone.setScaleZ(scale);
 			if (showPlayer && player != null) {
-				var chest = player.getEquippedStack(EquipmentSlot.CHEST);
-				var feet = player.getEquippedStack(EquipmentSlot.FEET);
-				boolean hasC2 = ArmorUpgradeData.hasPart(chest, ArmorPartItem.Kind.C2);
+				boolean hasC2 = ArmorUpgradeData.hasSuitPart(
+						player, ArmorPartItem.Kind.C2);
 				if (player == MinecraftClient.getInstance().player) {
 					hasC2 = hasC2 || ArmorAbilityClientState.shieldInstalled();
 				}
 				hideLeftArmForShield = hasC2;
-				hideLowerBootsForThruster = ArmorUpgradeData.hasPart(
-						feet, ArmorPartItem.Kind.F1);
+				hideLowerBootsForThruster = ArmorUpgradeData.hasSuitPart(
+						player, ArmorPartItem.Kind.F1);
 			} else {
 				hideLeftArmForShield = false;
 				hideLowerBootsForThruster = false;

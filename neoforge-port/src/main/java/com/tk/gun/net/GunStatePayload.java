@@ -8,6 +8,7 @@ import net.minecraft.network.packet.CustomPayload;
 /** 服务端向客户端同步的武器状态、弹药、热量与瞄准输入锁。 */
 public record GunStatePayload(int playerId, byte state, int ticks, int heat, int shotIndex, int mag,
 							  boolean reloading, boolean focus, int shotSeq, boolean dashing,
+							  boolean armorDodgeActive,
 							  int dashTicks, int aimLockTicks, int heatLockTicks, String magAmmo,
 							  int rollCooldownTicks, int hipMagazineCapacity,
 							  int focusMagazineCapacity, int maxShotIndex,
@@ -51,6 +52,7 @@ public record GunStatePayload(int playerId, byte state, int ticks, int heat, int
 	private static final int FLAG_THUNDER_HAMMER_EX_RETURNING = 1 << 20;
 	private static final int FLAG_KINETIC_SWORD_EX_HIT = 1 << 21;
 	private static final int FLAG_HEAVY_GUN_ACTIVE = 1 << 22;
+	private static final int FLAG_ARMOR_DODGE_ACTIVE = 1 << 23;
 
 	public static final PacketCodec<RegistryByteBuf, GunStatePayload> CODEC = PacketCodec.of(
 			(value, buf) -> {
@@ -76,6 +78,7 @@ public record GunStatePayload(int playerId, byte state, int ticks, int heat, int
 				if (value.thunderHammerExAttack()) flags |= FLAG_THUNDER_HAMMER_EX_ATTACK;
 				if (value.thunderHammerExReturning()) flags |= FLAG_THUNDER_HAMMER_EX_RETURNING;
 				if (value.heavyGunActive()) flags |= FLAG_HEAVY_GUN_ACTIVE;
+				if (value.armorDodgeActive()) flags |= FLAG_ARMOR_DODGE_ACTIVE;
 
 				buf.writeVarInt(value.playerId());
 				buf.writeByte(value.state());
@@ -121,6 +124,7 @@ public record GunStatePayload(int playerId, byte state, int ticks, int heat, int
 						(flags & FLAG_FOCUS) != 0,
 						shotSeq,
 						(flags & FLAG_DASHING) != 0,
+						(flags & FLAG_ARMOR_DODGE_ACTIVE) != 0,
 						dashTicks, aimLockTicks, heatLockTicks, magAmmo,
 						rollCooldownTicks, hipCapacity, focusCapacity, maxShotIndex,
 						(flags & FLAG_AIRBORNE_IDLE) != 0,

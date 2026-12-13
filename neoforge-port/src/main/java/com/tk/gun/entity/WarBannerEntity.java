@@ -5,6 +5,7 @@ import com.tk.gun.TkGunServer;
 import com.tk.gun.TkGunParticles;
 import com.tk.gun.CombatTargeting;
 import com.tk.gun.item.BackpackUpgradeData;
+import com.tk.gun.item.BackpackPlatform;
 import com.tk.gun.item.CombatBackpackItem;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityType;
@@ -210,7 +211,7 @@ public final class WarBannerEntity extends Entity implements GeoEntity {
 		if (owner == null) {
 			return false;
 		}
-		ItemStack backpack = CombatBackpackItem.equippedStack(owner);
+		ItemStack backpack = BackpackPlatform.stack(owner);
 		if (!BackpackUpgradeData.canUseLauncher(backpack)
 				|| BackpackUpgradeData.launcherType(backpack)
 						!= BackpackUpgradeData.LauncherType.BATTLE_BANNER) {

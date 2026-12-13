@@ -21,7 +21,7 @@ public final class TkGun {
 	 * <p>为什么要它：进服日志里打出来，"是不是还在跑旧 jar / 客户端服务端是不是同一份"一眼就知道
 	 * （2026-10-17 排查时吃过一次亏：所有版本的启动日志长得一模一样）。
 	 */
-	public static final String BUILD = "r1486-2026-12-09";
+	public static final String BUILD = "r1532-2026-12-14";
 	/** Shared gain for backpack animation and target-mark feedback sounds. */
 	public static final float BACKPACK_SOUND_VOLUME = 0.5F;
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
@@ -270,7 +270,7 @@ public final class TkGun {
 			"double_axe_swing01", "mag", "double_axe_swing01"
 	};
 	public static final int[] MORTAR_FIRE_SOUND_TICKS = {1};
-	public static final String[] MORTAR_FIRE_SOUND_KEYS = {"gunshot3"};
+	public static final String[] MORTAR_FIRE_SOUND_KEYS = {"mortar_fire"};
 	public static final int[] MORTAR_OVER_SOUND_TICKS = {5, 8};
 	public static final String[] MORTAR_OVER_SOUND_KEYS = {"reload", "reload2"};
 	public static final int[] MELEE_HOLD_OVER_SOUND_TICKS = {3, 10, 16, 18};
@@ -1019,6 +1019,30 @@ public final class TkGun {
 		return Identifier.of(MOD_ID, path);
 	}
 
+	/**
+	 * The Warden profession treats the backpack core as the intrinsic energy
+	 * source of a full suit. This is derived equipment state, not an item.
+	 */
+	public static void ensureWardenEnergyCore(
+			net.minecraft.server.network.ServerPlayerEntity player) {
+		if (player == null) {
+			return;
+		}
+		com.tk.gun.item.BackpackPlatform.ensureDataCurrent(player);
+		net.minecraft.item.ItemStack suit =
+				player.getEquippedStack(
+						net.minecraft.entity.EquipmentSlot.HEAD);
+		if (!(suit.getItem()
+				instanceof com.tk.gun.item.MechanicianUndersuitItem)) {
+			return;
+		}
+		if (!com.tk.gun.item.BackpackUpgradeData.hasCore(suit)) {
+			com.tk.gun.item.BackpackUpgradeData.setCore(suit, true);
+			com.tk.gun.item.BackpackUpgradeData.setCoreSlot(suit, 0);
+			com.tk.gun.item.BackpackPlatform.markSuitChanged(player);
+		}
+	}
+
 	/** 开火声：素材 `枪击3.ogg`，服务端在每一发的出伤帧统一播放。 */
 	public static final Identifier SND_SHOT3 = id("gunshot3");
 	/** 切割弹专属开火声：素材 `枪击2.ogg`。 */
@@ -1135,6 +1159,20 @@ public final class TkGun {
 	public static final Identifier SND_BACKPACK_LOCK_ON = id("backpack_lock_on");
 	/** 熔铁弩矢（三叉戟式弹药）开火声：素材 `枪击.ogg`。 */
 	public static final Identifier SND_GUNSHOT = id("gunshot");
+	/** Per-ammo heavy cannon launch sounds from `炮/sound/重炮`. */
+	public static final Identifier SND_BOLT_FIRE = id("bolt_fire");
+	public static final Identifier SND_CUTTING_BOLT_FIRE =
+			id("cutting_bolt_fire");
+	public static final Identifier SND_SCULK_BOLT_FIRE =
+			id("sculk_bolt_fire");
+	public static final Identifier SND_EXPLOSIVE_BOLT_FIRE =
+			id("explosive_bolt_fire");
+	public static final Identifier SND_ROSE_QUARTZ_BOLT_FIRE =
+			id("rose_quartz_bolt_fire");
+	public static final Identifier SND_ARMOR_PIERCING_BOLT_FIRE =
+			id("armor_piercing_bolt_fire");
+	public static final Identifier SND_MORTAR_FIRE =
+			id("mortar_fire");
 
 	/**
 	 * **动画音效关键帧**里会出现的那几个名字 → 真音效（名字是导出脚本
@@ -1211,7 +1249,9 @@ public final class TkGun {
 			Map.entry("smash_ground4",
 					new KeyframeSound(SND_SMASH_GROUND4, 1.0F, 1.0F)),
 			Map.entry("explosion1",
-					new KeyframeSound(SND_EXPLOSION1, 1.0F, 1.0F)));
+					new KeyframeSound(SND_EXPLOSION1, 1.0F, 1.0F)),
+			Map.entry("mortar_fire",
+					new KeyframeSound(SND_MORTAR_FIRE, 1.0F, 1.0F)));
 
 	/** 一个玩家**同一个 tick 里**最多让服务端放几声关键帧音（防改包刷屏；正常最多 2 声）。 */
 	public static final int KEYFRAME_SOUNDS_PER_TICK = 6;

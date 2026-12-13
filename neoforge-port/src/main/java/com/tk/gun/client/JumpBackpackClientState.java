@@ -1,8 +1,8 @@
 package com.tk.gun.client;
 
 import com.tk.gun.TkGun;
+import com.tk.gun.item.BackpackPlatform;
 import com.tk.gun.item.BackpackUpgradeData;
-import com.tk.gun.item.CombatBackpackItem;
 import com.tk.gun.net.CombatBackpackStatusPayload;
 import com.tk.gun.net.JumpBackpackPayload;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
@@ -124,7 +124,7 @@ public final class JumpBackpackClientState {
 		}
 		ClientPlayerEntity player = client.player;
 		if (!BackpackUpgradeData.canUseJumpThruster(
-				CombatBackpackItem.equippedStack(player))) {
+				BackpackPlatform.stack(player))) {
 			return false;
 		}
 		int playerId = player.getId();
@@ -183,7 +183,7 @@ public final class JumpBackpackClientState {
 			airborneTicks++;
 		}
 		boolean equipped = BackpackUpgradeData.canUseJumpThruster(
-				CombatBackpackItem.equippedStack(player));
+				BackpackPlatform.stack(player));
 		boolean rawJumpPressed = client.currentScreen == null && jumpPressed;
 		boolean rollPressed = client.currentScreen == null
 				&& TkGunClient.readRollKeyDown(client);
@@ -291,7 +291,7 @@ public final class JumpBackpackClientState {
 				&& !cancelledByRoll
 				&& canContinueFlight(player)
 				&& BackpackUpgradeData.canUseJumpThruster(
-						CombatBackpackItem.equippedStack(player))
+						BackpackPlatform.stack(player))
 				&& !CombatBackpackClientState.jumpEnergyLocked(playerId)
 				&& CombatBackpackClientState.jumpEnergyPixels(playerId) > 0;
 		if (!inFlight || player.isOnGround() && !sentJumpPressed) {

@@ -1,5 +1,6 @@
 package com.tk.gun.item;
 
+import com.tk.gun.ArmorEquipmentTransaction;
 import net.minecraft.component.DataComponentTypes;
 import net.minecraft.component.type.NbtComponent;
 import net.minecraft.entity.EquipmentSlot;
@@ -9,10 +10,15 @@ import net.minecraft.nbt.NbtCompound;
 import net.minecraft.nbt.NbtElement;
 import net.minecraft.registry.Registries;
 import net.minecraft.registry.RegistryWrapper;
+import net.minecraft.util.Identifier;
 
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
-/** Persistent module and cooldown state stored on the Mechanician chestplate. */
+/** Central suit module state plus chestplate cooldown state. */
 public final class ArmorUpgradeData {
 	public static final int MAX_SHIELD_CHARGES = 3;
 	/** Both authored helmet clips are 0.75 seconds at 20 ticks per second. */
@@ -31,6 +37,8 @@ public final class ArmorUpgradeData {
 	private static final String HELMET_TRANSITION_DURATION =
 			"mechaniciancombat_helmet_transition_duration";
 	private static final String PART_STACKS = "mechaniciancombat_armor_part_stacks";
+	private static final String SUIT_PART_STACKS =
+			"mechaniciancombat_suit_part_stacks";
 	private static final String STATION_LOCKED =
 			"mechaniciancombat_station_locked";
 
@@ -40,6 +48,115 @@ public final class ArmorUpgradeData {
 	public static ItemStack equippedChestplate(PlayerEntity player) {
 		ItemStack chest = player.getEquippedStack(EquipmentSlot.CHEST);
 		return isChestplate(chest) ? chest : ItemStack.EMPTY;
+	}
+
+	public static ItemStack suitController(PlayerEntity player) {
+		ItemStack head = player.getEquippedStack(EquipmentSlot.HEAD);
+		return head.getItem() instanceof MechanicianUndersuitItem
+				? head : ItemStack.EMPTY;
+	}
+
+	private static boolean isSuitController(ItemStack stack) {
+		return stack != null && !stack.isEmpty()
+				&& stack.getItem() instanceof MechanicianUndersuitItem;
+	}
+
+	public static boolean hasSuitPart(PlayerEntity player,
+			ArmorPartItem.Kind kind) {
+		return MechanicianUndersuitItem.isWearingFullSet(player)
+				&& hasSuitPart(suitController(player), kind);
+	}
+
+	public static boolean hasSuitPart(ItemStack controller,
+			ArmorPartItem.Kind kind) {
+		return !suitPartId(controller, kind).isEmpty();
+	}
+
+	public static String suitPartId(ItemStack controller,
+			ArmorPartItem.Kind kind) {
+		if (!isSuitController(controller)) {
+			return "";
+		}
+		NbtCompound parts = customData(controller).getCompound(SUIT_PART_STACKS);
+		return parts.contains(kind.name(), NbtElement.COMPOUND_TYPE)
+				? kind.name() : "";
+	}
+
+	public static ItemStack suitStoredPart(ItemStack controller,
+			ArmorPartItem.Kind kind, RegistryWrapper.WrapperLookup registries) {
+		if (!isSuitController(controller)) {
+			return ItemStack.EMPTY;
+		}
+		NbtCompound parts = customData(controller).getCompound(SUIT_PART_STACKS);
+		if (!parts.contains(kind.name(), NbtElement.COMPOUND_TYPE)) {
+			return ItemStack.EMPTY;
+		}
+		ItemStack stack = ItemStack.fromNbtOrEmpty(
+				registries, parts.getCompound(kind.name()));
+		return stack.getItem() instanceof ArmorPartItem part
+				&& part.kind() == kind ? stack : ItemStack.EMPTY;
+	}
+
+	public static ItemStack suitStoredPart(PlayerEntity player,
+			ArmorPartItem.Kind kind) {
+		return suitStoredPart(suitController(player), kind,
+				player.getWorld().getRegistryManager());
+	}
+
+	public static void setSuitStoredPart(PlayerEntity player,
+			ArmorPartItem.Kind kind, ItemStack stack) {
+		ItemStack controller = suitController(player);
+		if (controller.isEmpty()) {
+			return;
+		}
+		setSuitStoredPart(controller, kind, stack,
+				player.getWorld().getRegistryManager());
+		player.equipStack(EquipmentSlot.HEAD, controller.copy());
+	}
+
+	public static void setSuitStoredPart(ItemStack controller,
+			ArmorPartItem.Kind kind, ItemStack stack,
+			RegistryWrapper.WrapperLookup registries) {
+		if (!isSuitController(controller)) {
+			return;
+		}
+		boolean valid = stack.getItem() instanceof ArmorPartItem part
+				&& part.kind() == kind;
+		NbtElement encoded = valid
+				? stack.copyWithCount(1).encode(registries) : null;
+		NbtComponent.set(DataComponentTypes.CUSTOM_DATA, controller, nbt -> {
+			NbtCompound parts = nbt.getCompound(SUIT_PART_STACKS);
+			if (encoded == null) {
+				parts.remove(kind.name());
+			} else {
+				parts.put(kind.name(), encoded.copy());
+			}
+			if (parts.getKeys().isEmpty()) {
+				nbt.remove(SUIT_PART_STACKS);
+			} else {
+				nbt.put(SUIT_PART_STACKS, parts);
+			}
+		});
+	}
+
+	public static List<ItemStack> clearSuitParts(PlayerEntity player) {
+		ItemStack controller = suitController(player);
+		if (controller.isEmpty()) {
+			return List.of();
+		}
+		RegistryWrapper.WrapperLookup registries =
+				player.getWorld().getRegistryManager();
+		List<ItemStack> removed = new ArrayList<>();
+		for (ArmorPartItem.Kind kind : ArmorPartItem.Kind.values()) {
+			ItemStack stack = suitStoredPart(controller, kind, registries);
+			if (!stack.isEmpty()) {
+				removed.add(stack.copyWithCount(1));
+			}
+		}
+		NbtComponent.set(DataComponentTypes.CUSTOM_DATA, controller,
+				nbt -> nbt.remove(SUIT_PART_STACKS));
+		player.equipStack(EquipmentSlot.HEAD, controller.copy());
+		return removed;
 	}
 
 	public static boolean isStationLocked(ItemStack stack) {
@@ -164,6 +281,71 @@ public final class ArmorUpgradeData {
 				registries, parts.getCompound(kind.name()));
 		return stack.getItem() instanceof ArmorPartItem part
 				&& part.kind() == kind ? stack : ItemStack.EMPTY;
+	}
+
+	/**
+	 * Version-2 migration: move pre-r1522 module components from chest, legs and
+	 * boots onto the undersuit controller without overwriting newer suit data.
+	 */
+	public static boolean migrateLegacyPartsToSuit(PlayerEntity player) {
+		ItemStack controller = suitController(player);
+		if (controller.isEmpty()) {
+			return false;
+		}
+		RegistryWrapper.WrapperLookup registries =
+				player.getWorld().getRegistryManager();
+		boolean suitChanged = false;
+		Set<EquipmentSlot> changedContainers = new HashSet<>();
+		for (ArmorPartItem.Kind kind : ArmorPartItem.Kind.values()) {
+			ItemStack container = equippedPartContainer(player, kind);
+			if (container.isEmpty()) {
+				continue;
+			}
+			ItemStack legacy = storedPart(container, kind, registries);
+			if (legacy.isEmpty()) {
+				String itemId = partId(container, kind);
+				Identifier id = itemId.isEmpty()
+						? null : Identifier.tryParse(itemId);
+				if (id != null) {
+					ItemStack candidate =
+							new ItemStack(Registries.ITEM.get(id));
+					if (candidate.getItem() instanceof ArmorPartItem part
+							&& part.kind() == kind) {
+						legacy = candidate;
+					}
+				}
+			}
+			if (legacy.isEmpty()) {
+				continue;
+			}
+			if (!hasSuitPart(controller, kind)) {
+				setSuitStoredPart(controller, kind, legacy, registries);
+				suitChanged = true;
+			}
+			setStoredPart(container, kind, ItemStack.EMPTY, registries);
+			changedContainers.add(kind.equipmentSlot());
+		}
+		if (suitChanged) {
+			ArmorEquipmentTransaction.begin(player);
+			try {
+				player.equipStack(EquipmentSlot.HEAD, controller.copy());
+			} finally {
+				ArmorEquipmentTransaction.end(player);
+			}
+		}
+		for (EquipmentSlot slot : changedContainers) {
+			ItemStack container = player.getEquippedStack(slot);
+			if (container.isEmpty()) {
+				continue;
+			}
+			ArmorEquipmentTransaction.begin(player);
+			try {
+				player.equipStack(slot, container.copy());
+			} finally {
+				ArmorEquipmentTransaction.end(player);
+			}
+		}
+		return suitChanged || !changedContainers.isEmpty();
 	}
 
 	public static long shieldCooldownUntil(ItemStack chest) {

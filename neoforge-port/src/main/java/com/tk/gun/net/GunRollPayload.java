@@ -15,7 +15,7 @@ import net.minecraft.network.packet.CustomPayload;
  * ③ 如果 combat_roll 这次没把玩家带走（速度还是很小），我们自己给一次冲刺 + 播我们的 `roll`。
  */
 public record GunRollPayload(float directionX, float directionZ,
-		boolean backward) implements CustomPayload {
+		boolean backward, boolean stopArmorDodge) implements CustomPayload {
 	public static final CustomPayload.Id<GunRollPayload> ID =
 			new CustomPayload.Id<>(TkGun.id("roll_key"));
 
@@ -24,9 +24,10 @@ public record GunRollPayload(float directionX, float directionZ,
 				buf.writeFloat(value.directionX());
 				buf.writeFloat(value.directionZ());
 				buf.writeBoolean(value.backward());
+				buf.writeBoolean(value.stopArmorDodge());
 			},
 			buf -> new GunRollPayload(buf.readFloat(), buf.readFloat(),
-					buf.readBoolean()));
+					buf.readBoolean(), buf.readBoolean()));
 
 	@Override
 	public CustomPayload.Id<? extends CustomPayload> getId() {

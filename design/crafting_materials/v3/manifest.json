@@ -1,0 +1,114 @@
+[
+  {
+    "id": "mechanician_scrap",
+    "version": 3,
+    "texture": "mechaniciancombat:item/mechanician_scrap",
+    "model": "mechaniciancombat:item/mechanician_scrap",
+    "size": [
+      16,
+      16
+    ],
+    "colors": 11,
+    "opaque": 105,
+    "isolated": 20,
+    "tutorial_reference": "D:/Download/USER/work/saint11_pixelart_ebook_Release"
+  },
+  {
+    "id": "precision_gear_set",
+    "version": 3,
+    "texture": "mechaniciancombat:item/precision_gear_set",
+    "model": "mechaniciancombat:item/precision_gear_set",
+    "size": [
+      16,
+      16
+    ],
+    "colors": 7,
+    "opaque": 108,
+    "isolated": 15,
+    "tutorial_reference": "D:/Download/USER/work/saint11_pixelart_ebook_Release"
+  },
+  {
+    "id": "induction_coil",
+    "version": 3,
+    "texture": "mechaniciancombat:item/induction_coil",
+    "model": "mechaniciancombat:item/induction_coil",
+    "size": [
+      16,
+      16
+    ],
+    "colors": 12,
+    "opaque": 118,
+    "isolated": 12,
+    "tutorial_reference": "D:/Download/USER/work/saint11_pixelart_ebook_Release"
+  },
+  {
+    "id": "fire_control_chip",
+    "version": 3,
+    "texture": "mechaniciancombat:item/fire_control_chip",
+    "model": "mechaniciancombat:item/fire_control_chip",
+    "size": [
+      16,
+      16
+    ],
+    "colors": 12,
+    "opaque": 116,
+    "isolated": 37,
+    "tutorial_reference": "D:/Download/USER/work/saint11_pixelart_ebook_Release"
+  },
+  {
+    "id": "rose_alloy_plate",
+    "version": 3,
+    "texture": "mechaniciancombat:item/rose_alloy_plate",
+    "model": "mechaniciancombat:item/rose_alloy_plate",
+    "size": [
+      16,
+      16
+    ],
+    "colors": 9,
+    "opaque": 84,
+    "isolated": 30,
+    "tutorial_reference": "D:/Download/USER/work/saint11_pixelart_ebook_Release"
+  },
+  {
+    "id": "ironfounder_rivet",
+    "version": 3,
+    "texture": "mechaniciancombat:item/ironfounder_rivet",
+    "model": "mechaniciancombat:item/ironfounder_rivet",
+    "size": [
+      16,
+      16
+    ],
+    "colors": 10,
+    "opaque": 77,
+    "isolated": 21,
+    "tutorial_reference": "D:/Download/USER/work/saint11_pixelart_ebook_Release"
+  },
+  {
+    "id": "arcane_propellant",
+    "version": 3,
+    "texture": "mechaniciancombat:item/arcane_propellant",
+    "model": "mechaniciancombat:item/arcane_propellant",
+    "size": [
+      16,
+      16
+    ],
+    "colors": 12,
+    "opaque": 88,
+    "isolated": 20,
+    "tutorial_reference": "D:/Download/USER/work/saint11_pixelart_ebook_Release"
+  },
+  {
+    "id": "sculk_resonator",
+    "version": 3,
+    "texture": "mechaniciancombat:item/sculk_resonator",
+    "model": "mechaniciancombat:item/sculk_resonator",
+    "size": [
+      16,
+      16
+    ],
+    "colors": 9,
+    "opaque": 99,
+    "isolated": 26,
+    "tutorial_reference": "D:/Download/USER/work/saint11_pixelart_ebook_Release"
+  }
+]

@@ -65,7 +65,6 @@ public class TkGunClient implements ClientModInitializer {
 	private static boolean armorStationSneakDown = false;
 	private static boolean armorStationHelmetDown = false;
 	private static boolean armorStationInventoryUiDown = false;
-	private static boolean armorStationBackpackUiDown = false;
 	/** 左键已经连着按了多少 tick（用来区分"轻点"和"按住连发"）。 */
 	private static int attackHeldTicks = 0;
 	/** Z（或改键后的那个键）上一 tick 是否按着 —— 自己做边沿检测，不依赖原版 KeyBinding。 */
@@ -1299,6 +1298,8 @@ public class TkGunClient implements ClientModInitializer {
 			com.tk.gun.client.screen.BackpackModificationTableScreen
 					.registerClientScreen();
 			com.tk.gun.client.screen.ArmorModificationTableScreen.registerClientScreen();
+			com.tk.gun.client.screen.EquipmentModificationScreen
+					.registerClientScreen();
 			com.tk.gun.client.screen.RecipeEditorScreen.registerClientScreen();
 		}
 		for (com.tk.gun.item.CombatBackpackItem backpack :
@@ -1350,7 +1351,6 @@ public class TkGunClient implements ClientModInitializer {
 		armorStationSneakDown = false;
 		armorStationHelmetDown = false;
 		armorStationInventoryUiDown = false;
-		armorStationBackpackUiDown = false;
 		attackHeldTicks = 0;
 		attackWasDown = false;
 		meleeAttackDown = false;
@@ -2211,7 +2211,6 @@ public class TkGunClient implements ClientModInitializer {
 			armorStationSneakDown = false;
 			armorStationHelmetDown = false;
 			armorStationInventoryUiDown = false;
-			armorStationBackpackUiDown = false;
 			return false;
 		}
 		boolean sneak = client.options.sneakKey.isPressed();
@@ -2223,18 +2222,11 @@ public class TkGunClient implements ClientModInitializer {
 
 		InputUtil.Key inventoryKey = bindingKey(
 				client.options.inventoryKey, GLFW.GLFW_KEY_E);
-		InputUtil.Key stationKey = bindingKey(
-				BACKPACK_ACTION_KEY, GLFW.GLFW_KEY_X);
 		boolean inventoryKeyDown = isInputDown(client, inventoryKey);
-		boolean stationKeyDown = isInputDown(client, stationKey);
 		boolean gameplayScreen = client.currentScreen == null;
 		if (gameplayScreen
 				&& inventoryKeyDown && !armorStationInventoryUiDown) {
 			toggleMountedStationPage(client, stationPos, 0);
-		}
-		if (gameplayScreen
-				&& stationKeyDown && !armorStationBackpackUiDown) {
-			toggleMountedStationPage(client, stationPos, 1);
 		}
 		InputUtil.Key helmetKey = bindingKey(
 				HELMET_TOGGLE_KEY, GLFW.GLFW_KEY_G);
@@ -2247,35 +2239,26 @@ public class TkGunClient implements ClientModInitializer {
 		}
 		armorStationHelmetDown = helmetKeyDown;
 		armorStationInventoryUiDown = inventoryKeyDown;
-		armorStationBackpackUiDown = stationKeyDown;
-		backpackActionDown = stationKeyDown;
 		return true;
 	}
 
 	public static void suppressMountedStationUiKey(int page) {
-		if (page == 0) {
-			armorStationInventoryUiDown = true;
-		} else {
-			armorStationBackpackUiDown = true;
-		}
+		armorStationInventoryUiDown = true;
 	}
 
 	private static void toggleMountedStationPage(MinecraftClient client,
 			BlockPos stationPos, int page) {
-		boolean armorPage = client.currentScreen
+		boolean equipmentPage = client.currentScreen
 				instanceof com.tk.gun.client.screen
-						.ArmorModificationTableScreen;
-		boolean backpackPage = client.currentScreen
-				instanceof com.tk.gun.client.screen
-						.BackpackModificationTableScreen;
-		if ((page == 0 && armorPage) || (page == 1 && backpackPage)) {
+						.EquipmentModificationScreen;
+		if (equipmentPage) {
 			client.player.closeHandledScreen();
 			client.setScreen(null);
 			return;
 		}
 		ClientPlayNetworking.send(
 				new com.tk.gun.net.ArmorDressingInteractPayload(
-						stationPos, page));
+						stationPos, 0));
 	}
 
 }

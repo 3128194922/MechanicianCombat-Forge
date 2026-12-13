@@ -185,19 +185,15 @@ public final class ArmorDressingStationBlock extends SmithingTableBlock
 			@Override
 			public Text getDisplayName() {
 				return Text.translatable(
-						"block.mechaniciancombat.armor_dressing_station");
+						"screen.mechaniciancombat.equipment_tree");
 			}
 
 			@Override
 			public ScreenHandler createMenu(int syncId,
 					PlayerInventory inventory, PlayerEntity menuPlayer) {
-				return page == 1
-						? new com.tk.gun.screen
-								.BackpackModificationTableScreenHandler(
-										syncId, inventory, pos)
-						: new com.tk.gun.screen
-								.ArmorModificationTableScreenHandler(
-										syncId, inventory, pos);
+				return new com.tk.gun.screen
+						.EquipmentModificationScreenHandler(
+								syncId, inventory, pos);
 			}
 		});
 	}

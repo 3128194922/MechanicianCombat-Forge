@@ -63,13 +63,6 @@ public final class BackpackModificationTableScreen
 		if (client != null && client.player != null
 				&& com.tk.gun.client.ArmorDressingClientState
 						.mounted(client.player.getId())) {
-			if (com.tk.gun.client.TkGunClient.BACKPACK_ACTION_KEY
-					.matchesKey(keyCode, scanCode)) {
-				com.tk.gun.client.TkGunClient
-						.suppressMountedStationUiKey(1);
-				close();
-				return true;
-			}
 			if (client.options.inventoryKey.matchesKey(
 					keyCode, scanCode)) {
 				com.tk.gun.client.TkGunClient

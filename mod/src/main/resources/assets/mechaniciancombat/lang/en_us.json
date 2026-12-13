@@ -245,5 +245,14 @@
     "message.mechaniciancombat.fortress_capsule.gun_missing":  "Bound Heavy Cannon [%s] not found in inventory, shulker boxes, or Ender Chest",
     "message.mechaniciancombat.fortress_drop_pod.returned":  "Returned unretrieved heavy cannon from previous drop pod to inventory",
     "message.mechaniciancombat.fortress_drop_pod.dropped":  "Inventory full; dropped unretrieved heavy cannon at previous drop pod location",
+    "screen.mechaniciancombat.equipment_tree":  "Armor and Backpack Modification",
+    "equipment_tree.mechaniciancombat.selected":  "Selected",
+    "equipment_tree.mechaniciancombat.unselected":  "Not selected",
+    "equipment_tree.mechaniciancombat.parent":  "Prerequisite: %s",
+    "equipment_tree.mechaniciancombat.drag_hint":  "Click nodes to modify; drag empty space to pan the tree",
+    "message.mechaniciancombat.equipment_tree.prerequisite":  "Select prerequisite first: %s",
+    "message.mechaniciancombat.equipment_tree.missing_item":  "Missing component: %s",
+    "message.mechaniciancombat.equipment_tree.armor_missing":  "Wear the complete Mechanician armor set",
+    "message.mechaniciancombat.equipment_tree.backpack_missing":  "Equip a Combat Backpack",
     "screen.mechaniciancombat.hud_layout":  "HUD Layout Editor"
 }

@@ -119,7 +119,7 @@ public final class MechanicianUndersuitItem extends Item
 		if (!isWearingFullSet(entity)) {
 			return false;
 		}
-		ItemStack backpack = CombatBackpackItem.equippedStack(entity);
+		ItemStack backpack = BackpackPlatform.stack(entity);
 		return BackpackUpgradeData.hasCore(backpack);
 	}
 

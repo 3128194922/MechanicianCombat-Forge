@@ -149,14 +149,16 @@ public final class MechanicianArmorGeometry {
 		if (player == null || stationBoneName == null) {
 			return;
 		}
-		ItemStack chest = player.getEquippedStack(EquipmentSlot.CHEST);
-		ItemStack legs = player.getEquippedStack(EquipmentSlot.LEGS);
-		ItemStack feet = player.getEquippedStack(EquipmentSlot.FEET);
-		boolean hasC1 = ArmorUpgradeData.hasPart(chest, ArmorPartItem.Kind.C1);
-		boolean hasC2 = ArmorUpgradeData.hasPart(chest, ArmorPartItem.Kind.C2);
-		boolean hasC3 = ArmorUpgradeData.hasPart(chest, ArmorPartItem.Kind.C3);
-		boolean hasT1 = ArmorUpgradeData.hasPart(legs, ArmorPartItem.Kind.T1);
-		boolean hasF1 = ArmorUpgradeData.hasPart(feet, ArmorPartItem.Kind.F1);
+		boolean hasC1 = ArmorUpgradeData.hasSuitPart(
+				player, ArmorPartItem.Kind.C1);
+		boolean hasC2 = ArmorUpgradeData.hasSuitPart(
+				player, ArmorPartItem.Kind.C2);
+		boolean hasC3 = ArmorUpgradeData.hasSuitPart(
+				player, ArmorPartItem.Kind.C3);
+		boolean hasT1 = ArmorUpgradeData.hasSuitPart(
+				player, ArmorPartItem.Kind.T1);
+		boolean hasF1 = ArmorUpgradeData.hasSuitPart(
+				player, ArmorPartItem.Kind.F1);
 		if (player == MinecraftClient.getInstance().player) {
 			hasC1 = hasC1 || ArmorAbilityClientState.totemInstalled();
 			hasC2 = hasC2 || ArmorAbilityClientState.shieldInstalled();
@@ -268,13 +270,17 @@ public final class MechanicianArmorGeometry {
 			} else {
 				ownerStack = stack;
 			}
-			boolean hasPart = ArmorUpgradeData.hasPart(ownerStack, kind);
+			boolean hasPart = entity instanceof PlayerEntity player
+					? ArmorUpgradeData.hasSuitPart(player, kind)
+					: ArmorUpgradeData.hasPart(ownerStack, kind);
 			if (entity == MinecraftClient.getInstance().player) {
 				hasPart = switch (feature) {
 					case C1 -> ArmorAbilityClientState.totemInstalled();
 					case C2 -> ArmorAbilityClientState.shieldInstalled();
 					case C3 -> ArmorAbilityClientState.soulChainInstalled();
-					case T1, F1 -> ArmorUpgradeData.hasPart(ownerStack, kind);
+					case T1, F1 -> entity instanceof PlayerEntity player
+							? ArmorUpgradeData.hasSuitPart(player, kind)
+							: ArmorUpgradeData.hasPart(ownerStack, kind);
 				};
 			}
 			if (hasPart) {

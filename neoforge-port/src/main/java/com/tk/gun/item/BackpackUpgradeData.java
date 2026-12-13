@@ -405,9 +405,15 @@ public final class BackpackUpgradeData {
 				.copyNbt();
 	}
 
-	private static boolean isBackpack(ItemStack stack) {
+	public static boolean isCarrier(ItemStack stack) {
 		return stack != null && !stack.isEmpty()
-				&& stack.getItem() instanceof CombatBackpackItem;
+				&& (stack.getItem() instanceof CombatBackpackItem
+						|| stack.getItem()
+								instanceof MechanicianUndersuitItem);
+	}
+
+	private static boolean isBackpack(ItemStack stack) {
+		return isCarrier(stack);
 	}
 
 	private BackpackUpgradeData() {

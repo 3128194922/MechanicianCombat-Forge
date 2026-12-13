@@ -46,9 +46,8 @@ public final class SoulChainAbility {
 				|| !(source.getAttacker() instanceof ServerPlayerEntity player)) {
 			return;
 		}
-		ItemStack chest = ArmorUpgradeData.equippedChestplate(player);
 		boolean marked = SoulAnchorMarks.isMarked(target);
-		if (!ArmorUpgradeData.hasPart(chest, ArmorPartItem.Kind.C3)
+		if (!ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C3)
 				|| !marked
 						&& player.getRandom().nextDouble() >= LINK_CHANCE) {
 			return;

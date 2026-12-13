@@ -118,8 +118,7 @@ public final class NeoForgeClientBootstrap {
 			for (net.minecraft.screen.ScreenHandlerType<?> type : new
 					net.minecraft.screen.ScreenHandlerType<?>[] {
 						com.tk.gun.screen.AmmoStorageScreenHandler.TYPE,
-						com.tk.gun.screen.ArmorModificationTableScreenHandler.TYPE,
-						com.tk.gun.screen.BackpackModificationTableScreenHandler.TYPE,
+						com.tk.gun.screen.EquipmentModificationScreenHandler.TYPE,
 						com.tk.gun.screen.RecipeEditorScreenHandler.TYPE
 					}) {
 				register.invoke(event, type, screenConstructor);
@@ -140,14 +139,9 @@ public final class NeoForgeClientBootstrap {
 					ammo, inventory, title);
 		}
 		if (handler instanceof com.tk.gun.screen
-				.ArmorModificationTableScreenHandler armor) {
-			return new com.tk.gun.client.screen.ArmorModificationTableScreen(
-					armor, inventory, title);
-		}
-		if (handler instanceof com.tk.gun.screen
-				.BackpackModificationTableScreenHandler backpack) {
-			return new com.tk.gun.client.screen.BackpackModificationTableScreen(
-					backpack, inventory, title);
+				.EquipmentModificationScreenHandler equipment) {
+			return new com.tk.gun.client.screen.EquipmentModificationScreen(
+					equipment, inventory, title);
 		}
 		if (handler instanceof com.tk.gun.screen.RecipeEditorScreenHandler recipe) {
 			return new com.tk.gun.client.screen.RecipeEditorScreen(
@@ -179,9 +173,6 @@ public final class NeoForgeClientBootstrap {
 		NeoParticleRegistration.spriteSet(event,
 				com.tk.gun.TkGunParticles.KINETIC_SWORD_EX3_DUST_PILLAR,
 				com.tk.gun.client.KineticSwordDustPillarParticle.Factory::new);
-		NeoParticleRegistration.spriteSet(event,
-				com.tk.gun.TkGunParticles.SHELL_BOOST,
-				com.tk.gun.client.ShellBoostParticle.Factory::new);
 		NeoParticleRegistration.spriteSet(event,
 				com.tk.gun.TkGunParticles.MUZZLE_GLOW,
 				com.tk.gun.client.MuzzleGlowParticle.Factory::new);
@@ -280,6 +271,11 @@ public final class NeoForgeClientBootstrap {
 			((PlayerEntityRendererLayerAccessor) renderer)
 					.mechaniciancombat$addFeature(
 							new com.tk.gun.client.FortressBackFeatureRenderer(
+									(FeatureRendererContext) renderer));
+			((PlayerEntityRendererLayerAccessor) renderer)
+					.mechaniciancombat$addFeature(
+							new com.tk.gun.client
+									.CombatBackpackFeatureRenderer(
 									(FeatureRendererContext) renderer));
 		}
 	}

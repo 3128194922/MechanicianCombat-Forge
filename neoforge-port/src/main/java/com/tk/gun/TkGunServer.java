@@ -141,9 +141,8 @@ public class TkGunServer implements ModInitializer {
 	public static final int AIM_LOCK_AFTER_DODGE_TICKS = 20;
 	/** One-charge fallback cooldown used only when Combat Roll is absent. */
 	private static final int FALLBACK_ROLL_COOLDOWN_TICKS = 80;
-	/** Full-suit dodge cooldown starts only after its acceleration reward ends. */
-	public static final int ARMOR_DODGE_COOLDOWN_TICKS =
-			GunStateMachine.DODGE_LOCK_TICKS;
+	/** Full-suit dodge cooldown starts after acceleration is interrupted. */
+	public static final int ARMOR_DODGE_COOLDOWN_TICKS = 10;
 	/** Deflect incoming projectiles early enough for the visual turn to clear the player. */
 	private static final double KINETIC_SWORD_PROJECTILE_DEFLECT_RADIUS = 4.5D;
 	/** A projectile must pass within this radius on its next movement tick. */
@@ -633,10 +632,10 @@ public class TkGunServer implements ModInitializer {
 		/** Native fallback roll cooldown used only without Combat Roll. */
 		public long fallbackRollReadyAt;
 		/** Full-suit, non-gun dodge cooldown; starts after the acceleration reward. */
-		public long armorDodgeBoostUntil;
+		public boolean armorDodgeBoostActive;
 		public long armorDodgeCooldownUntil;
-		public boolean armorDodgeCooldownPending;
 		public long lastArmorDodgeAt;
+		public String armorDodgeDimension = "";
 		/** Client-provided horizontal roll direction captured on the Alt press frame. */
 		public double rollRequestX;
 		public double rollRequestZ;
@@ -677,8 +676,6 @@ public class TkGunServer implements ModInitializer {
 		/** 已写回枪械 NBT 的弹匣状态，避免每 tick 重复写入。 */
 		public int lastSavedMag = -1;
 		public String lastSavedAmmo = null;
-		/** Last ammo type fired or prepared while deployed; restored after leaving focus. */
-		public String lastFocusAmmo = "";
 		/** 最近一次手持的枪械栈，切走后仍可把未开火/弹匣状态写回。 */
 		public ItemStack lastHeldGun = ItemStack.EMPTY;
 		/** 当前手持枪械的弹匣是否已经从未 NBT 载入（防止默认 0/空覆盖存档）。 */
@@ -1268,16 +1265,19 @@ public class TkGunServer implements ModInitializer {
 		ServerPlayConnectionEvents.DISCONNECT.register(
 				(handler, server) -> {
 					ServerPlayerEntity disconnected = handler.getPlayer();
+					com.tk.gun.item.BackpackPlatform
+							.onPlayerDisconnect(disconnected.getUuid());
 					cleanupWarBannerForPlayer(disconnected);
 					cleanupHunterSpearForPlayer(disconnected);
 					clearBackpackState(disconnected);
 					cleanupPlayerStateOnDisconnect(disconnected);
-					com.tk.gun.item.BackpackAmmoData
-							.discardPendingAmmoReturns(
-									disconnected.getUuid());
 					com.tk.gun.block.ArmorDressingStationService
 							.cancelForPlayer(disconnected);
 				});
+		ServerPlayConnectionEvents.JOIN.register(
+				(handler, sender, server) ->
+						com.tk.gun.item.BackpackPlatform
+								.onPlayerJoin(handler.getPlayer()));
 		// 持枪左键只用来开火，不进入方块破坏流程（类似拿着剑时原版不会挖方块）。
 		PlayerBlockBreakEvents.BEFORE.register((world, player, pos, state, blockEntity) ->
 				!TkGun.holdingGun(player));
@@ -1295,6 +1295,10 @@ public class TkGunServer implements ModInitializer {
 				Registries.SCREEN_HANDLER,
 				TkGun.id("armor_modification_table"),
 				com.tk.gun.screen.ArmorModificationTableScreenHandler.TYPE);
+		com.tk.gun.neoforge.RegistryBridge.register(
+				Registries.SCREEN_HANDLER,
+				TkGun.id("equipment_modification"),
+				com.tk.gun.screen.EquipmentModificationScreenHandler.TYPE);
 		ARMOR_DRESSING_STATION = com.tk.gun.neoforge.RegistryBridge.register(
 				Registries.BLOCK,
 				TkGun.id("armor_dressing_station"),
@@ -1438,14 +1442,6 @@ public class TkGunServer implements ModInitializer {
 						new Item.Settings().maxCount(3)));
 		COMBAT_BACKPACKS = new java.util.ArrayList<>();
 		COMBAT_BACKPACK = registerCombatBackpack("combat_backpack", "combat_backpack");
-		for (String color : new String[]{
-				"black", "blue", "brown", "cyan", "gray", "green",
-				"light_blue", "light_gray", "lime", "magenta", "orange",
-				"pink", "purple", "red", "shulker_box", "white", "yellow"
-		}) {
-			registerCombatBackpack("combat_backpack_" + color,
-					"combat_backpack_" + color);
-		}
 		// **创造模式标签「机械师」的图标**（用户 2026-10-17）：图标只能用 ItemStack 渲染，所以拿
 		// `视觉/创造模式标签.png` 做成一个只用来当图标的物品（不进标签本身）。
 		TAB_ICON = com.tk.gun.neoforge.RegistryBridge.register(Registries.ITEM, TkGun.id("tab_icon"),
@@ -1543,7 +1539,6 @@ public class TkGunServer implements ModInitializer {
 							}
 							entries.add(BOLT);
 							entries.add(HUNTER_SPEAR);
-							entries.add(COMBAT_BACKPACK);
 							entries.add(BACKPACK_CORE);
 							entries.add(PORTABLE_LAUNCHER);
 							entries.add(AUTO_PORTABLE_LAUNCHER);
@@ -1671,6 +1666,9 @@ public class TkGunServer implements ModInitializer {
 				com.tk.gun.net.CombatBackpackParticlePayload.ID,
 				com.tk.gun.net.CombatBackpackParticlePayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(
+				com.tk.gun.net.BackpackPlatformStatePayload.ID,
+				com.tk.gun.net.BackpackPlatformStatePayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(
 				com.tk.gun.net.ExLaunchConvergePayload.ID,
 				com.tk.gun.net.ExLaunchConvergePayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(
@@ -1700,14 +1698,29 @@ public class TkGunServer implements ModInitializer {
 				com.tk.gun.net.ArmorDressingInteractPayload.ID,
 				com.tk.gun.net.ArmorDressingInteractPayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(
+				com.tk.gun.net.EquipmentTreeActionPayload.ID,
+				com.tk.gun.net.EquipmentTreeActionPayload.CODEC);
+		PayloadTypeRegistry.playC2S().register(
 				com.tk.gun.net.ArmorDressingUnequipPayload.ID,
 				com.tk.gun.net.ArmorDressingUnequipPayload.CODEC);
+		PayloadTypeRegistry.playC2S().register(
+				com.tk.gun.net.BackpackPlatformTogglePayload.ID,
+				com.tk.gun.net.BackpackPlatformTogglePayload.CODEC);
 		ServerPlayNetworking.registerGlobalReceiver(
 				com.tk.gun.net.ArmorDressingInteractPayload.ID,
 				(payload, context) -> context.server().execute(() ->
 						com.tk.gun.block.ArmorDressingStationBlock
 								.interactExtended(context.player(),
 										payload.stationPos(), payload.page())));
+		ServerPlayNetworking.registerGlobalReceiver(
+				com.tk.gun.net.EquipmentTreeActionPayload.ID,
+				(payload, context) -> context.server().execute(() -> {
+					if (context.player().currentScreenHandler
+							instanceof com.tk.gun.screen
+									.EquipmentModificationScreenHandler equipment) {
+						equipment.handleNode(context.player(), payload.nodeId());
+					}
+				}));
 		ServerPlayNetworking.registerGlobalReceiver(
 				com.tk.gun.net.ArmorDressingUnequipPayload.ID,
 				(payload, context) -> context.server().execute(() -> {
@@ -1716,6 +1729,10 @@ public class TkGunServer implements ModInitializer {
 							instanceof com.tk.gun.screen
 									.ArmorModificationTableScreenHandler armor) {
 						actualPos = armor.pos();
+					} else if (context.player().currentScreenHandler
+							instanceof com.tk.gun.screen
+									.EquipmentModificationScreenHandler equipment) {
+						actualPos = equipment.pos();
 					}
 					boolean unequipped =
 							com.tk.gun.block.ArmorDressingStationService
@@ -1725,6 +1742,21 @@ public class TkGunServer implements ModInitializer {
 							"[mechaniciancombat] armor station unequip player={} pos={} success={}",
 							context.player().getGameProfile().getName(),
 							actualPos, unequipped);
+				}));
+		ServerPlayNetworking.registerGlobalReceiver(
+				com.tk.gun.net.BackpackPlatformTogglePayload.ID,
+				(payload, context) -> context.server().execute(() -> {
+					ServerPlayerEntity player = context.player();
+					if (!com.tk.gun.item.BackpackPlatform
+							.canToggleAtStation(player,
+									payload.stationPos())) {
+						return;
+					}
+					if (com.tk.gun.item.BackpackPlatform.setVisible(
+							player, payload.visible())) {
+						com.tk.gun.item.BackpackPlatform
+								.broadcastState(player);
+					}
 				}));
 		PayloadTypeRegistry.playC2S().register(GunFirePayload.ID, GunFirePayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(com.tk.gun.net.GunJumpPayload.ID,
@@ -1929,6 +1961,11 @@ public class TkGunServer implements ModInitializer {
 					ServerPlayerEntity p = context.player();
 					PState st = state(p);
 					if (SoulAnchorSkillService.isActive(p)) {
+						return;
+					}
+					if (payload.stopArmorDodge()) {
+						stopArmorDodge(p, st,
+								p.getWorld().getTime(), "manual");
 						return;
 					}
 					if (!TkGun.holdingGun(p)) {
@@ -2406,7 +2443,7 @@ public class TkGunServer implements ModInitializer {
 		PState st = state(actor);
 		long now = actor.getWorld().getTime();
 		int aimLockTicks = (int) Math.max(0, st.aimLockUntil - now);
-		long dashEnd = Math.max(st.dashUntil, st.armorDodgeBoostUntil);
+		long dashEnd = st.dashUntil;
 		int dashTicks = (int) Math.max(0, dashEnd - now);
 		int heatLockTicks = (int) Math.max(0, st.overheatUntil - now);
 		int armorCooldownTicks = (int) Math.max(0,
@@ -2426,7 +2463,8 @@ public class TkGunServer implements ModInitializer {
 		GunStatePayload payload = new GunStatePayload(actor.getId(), state.id, ticks, (int) heat, shotIndex,
 				activeMag(st), now < st.reloadUntil,
 				st.deployed && TkGun.holdingGun(actor), st.shotSeq,
-				now < dashEnd || kineticSwordBoost, dashTicks, aimLockTicks,
+				now < dashEnd || st.armorDodgeBoostActive || kineticSwordBoost,
+				st.armorDodgeBoostActive, dashTicks, aimLockTicks,
 				heatLockTicks, st.magAmmo,
 				rollCooldownTicks,
 				TkGun.magazineCapacity(actor, false),
@@ -2589,7 +2627,7 @@ public class TkGunServer implements ModInitializer {
 			com.tk.gun.net.CombatBackpackFirePayload payload) {
 		long now = player.getWorld().getTime();
 		if (!com.tk.gun.item.BackpackUpgradeData.canUseLauncher(
-				com.tk.gun.item.CombatBackpackItem.equippedStack(player))) {
+				com.tk.gun.item.BackpackPlatform.stack(player))) {
 			clearBackpackState(player);
 			sendBackpackFireResult(player);
 			return;
@@ -3443,7 +3481,7 @@ public class TkGunServer implements ModInitializer {
 
 	private static void handleMissileBoxAction(ServerPlayerEntity player,
 			com.tk.gun.net.MissileBoxPayload payload) {
-		ItemStack backpack = com.tk.gun.item.CombatBackpackItem.equippedStack(player);
+		ItemStack backpack = com.tk.gun.item.BackpackPlatform.stack(player);
 		if (!com.tk.gun.item.BackpackUpgradeData.canUseMissileBox(backpack)) {
 			clearMissileState(player);
 			return;
@@ -3521,7 +3559,7 @@ public class TkGunServer implements ModInitializer {
 
 	private static void tickMissileBox(ServerPlayerEntity player,
 			BackpackCharge state, long now) {
-		ItemStack backpack = com.tk.gun.item.CombatBackpackItem.equippedStack(player);
+		ItemStack backpack = com.tk.gun.item.BackpackPlatform.stack(player);
 		if (!com.tk.gun.item.BackpackUpgradeData.canUseMissileBox(backpack)) {
 			clearMissileState(player);
 			return;
@@ -3840,7 +3878,7 @@ public class TkGunServer implements ModInitializer {
 	private static void handleBackpackView(ServerPlayerEntity player,
 			com.tk.gun.net.CombatBackpackViewPayload payload) {
 		if (!com.tk.gun.item.BackpackUpgradeData.canUseLauncher(
-				com.tk.gun.item.CombatBackpackItem.equippedStack(player))) {
+				com.tk.gun.item.BackpackPlatform.stack(player))) {
 			return;
 		}
 		long now = player.getWorld().getTime();
@@ -3876,7 +3914,7 @@ public class TkGunServer implements ModInitializer {
 				payload.cameraZ(), payload.cameraYaw(), payload.cameraPitch(), now);
 		int phase = summonAntennaPhase(state, now);
 		ItemStack equippedBackpack =
-				com.tk.gun.item.CombatBackpackItem.equippedStack(player);
+				com.tk.gun.item.BackpackPlatform.stack(player);
 		boolean canSummonGolem = com.tk.gun.item.BackpackUpgradeData.canSummonGolems(
 				equippedBackpack);
 		if (phase == com.tk.gun.net.CombatBackpackStatusPayload.PHASE_SUMMON_DORMANT) {
@@ -4036,7 +4074,7 @@ public class TkGunServer implements ModInitializer {
 	private static void tickSummonAntenna(ServerPlayerEntity player,
 			BackpackCharge state, long now) {
 		ItemStack equippedBackpack =
-				com.tk.gun.item.CombatBackpackItem.equippedStack(player);
+				com.tk.gun.item.BackpackPlatform.stack(player);
 		boolean canSummonGolem =
 				com.tk.gun.item.BackpackUpgradeData.canSummonGolems(equippedBackpack);
 		boolean canSummonFortress =
@@ -4780,10 +4818,10 @@ public class TkGunServer implements ModInitializer {
 		st.dodgeBlockUntil = 0L;
 		st.lastDodgeAt = 0L;
 		st.lastDodgeKind = 0;
-		st.armorDodgeBoostUntil = 0L;
+		st.armorDodgeBoostActive = false;
 		st.armorDodgeCooldownUntil = 0L;
-		st.armorDodgeCooldownPending = false;
 		st.lastArmorDodgeAt = 0L;
+		st.armorDodgeDimension = "";
 		st.kineticSwordDodgeBoost = false;
 		st.conditionDodgeWeapon = "";
 		st.kineticSwordRunJump = false;
@@ -4805,7 +4843,7 @@ public class TkGunServer implements ModInitializer {
 				player.getUuid(), ignored -> new BackpackCharge());
 		com.tk.gun.item.BackpackUpgradeData.LauncherType type =
 				com.tk.gun.item.BackpackUpgradeData.launcherType(
-						com.tk.gun.item.CombatBackpackItem.equippedStack(player));
+						com.tk.gun.item.BackpackPlatform.stack(player));
 		if (player.isOnGround()) {
 			state.jumpLastGroundAt = now;
 		}
@@ -4815,7 +4853,7 @@ public class TkGunServer implements ModInitializer {
 			state.autoActive = false;
 			state.autoHoldAim = false;
 			ItemStack equippedBackpack =
-					com.tk.gun.item.CombatBackpackItem.equippedStack(player);
+					com.tk.gun.item.BackpackPlatform.stack(player);
 			state.cooldownUntil = type
 					== com.tk.gun.item.BackpackUpgradeData.LauncherType.SUMMON_ANTENNA
 					? now + (com.tk.gun.item.BackpackUpgradeData
@@ -5139,7 +5177,7 @@ public class TkGunServer implements ModInitializer {
 	private static void tickBackpackStates(MinecraftServer server) {
 		for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) {
 			if (!com.tk.gun.item.BackpackUpgradeData.canUseLauncher(
-					com.tk.gun.item.CombatBackpackItem.equippedStack(player))) {
+					com.tk.gun.item.BackpackPlatform.stack(player))) {
 				clearBackpackState(player);
 				continue;
 			}
@@ -5217,7 +5255,7 @@ public class TkGunServer implements ModInitializer {
 			boolean pressed, float directionX, float directionZ,
 			boolean cancel) {
 		if (!com.tk.gun.item.BackpackUpgradeData.canUseJumpThruster(
-				com.tk.gun.item.CombatBackpackItem.equippedStack(player))) {
+				com.tk.gun.item.BackpackPlatform.stack(player))) {
 			return;
 		}
 		long now = player.getWorld().getTime();
@@ -5354,7 +5392,7 @@ public class TkGunServer implements ModInitializer {
 			long now, long until) {
 		if (!TkGun.holdingGun(player)
 				|| !com.tk.gun.item.BackpackUpgradeData.canUseJumpThruster(
-						com.tk.gun.item.CombatBackpackItem.equippedStack(player))) {
+						com.tk.gun.item.BackpackPlatform.stack(player))) {
 			return false;
 		}
 		BackpackCharge state = backpackState(player, now);
@@ -9957,9 +9995,6 @@ public class TkGunServer implements ModInitializer {
 		String ammoId = st.deployed
 				? com.tk.gun.item.GunAmmoData.selectedAmmoId(player)
 				: st.magAmmo;
-		if (st.deployed) {
-			st.lastFocusAmmo = ammoId;
-		}
 		ItemStack ammoStack = st.deployed
 				? com.tk.gun.item.GunAmmoData.selectedAmmo(player).copyWithCount(1)
 				: st.magAmmoStack.copyWithCount(1);
@@ -10039,16 +10074,6 @@ public class TkGunServer implements ModInitializer {
 		return true;
 	}
 
-	private static void restoreLastFocusAmmoSelection(ServerPlayerEntity player, PState st) {
-		if (st.lastFocusAmmo.isEmpty()) {
-			return;
-		}
-		if (com.tk.gun.item.GunAmmoData.selectAmmoType(player, st.lastFocusAmmo)) {
-			TkGun.LOGGER.info("[mechaniciancombat] 退出蹲射：弹仓切回最后使用弹种 {} 玩家={}",
-					st.lastFocusAmmo, player.getName().getString());
-		}
-	}
-
 	public static void reload(ServerPlayerEntity player) {
 		if (TkGun.isMeleeWeapon(player)) {
 			return;
@@ -10108,7 +10133,6 @@ public class TkGunServer implements ModInitializer {
 				playSound(player, emptySound(player), 0.5F, 1.3F);
 				return;
 			}
-			st.lastFocusAmmo = focusAmmoId;
 			st.focusShots = 0;
 			st.shotIndex = 1;
 		}
@@ -10260,12 +10284,13 @@ public class TkGunServer implements ModInitializer {
 		} else {
 			st.focusRamp = 0;
 		}
-		fireOnce(player, st, damageMult, p.ammo, p.ammoStack);
+		Vec3d shotMuzzle = fireOnce(
+				player, st, damageMult, p.ammo, p.ammoStack);
 
 		// 拉栓时长：专注里若当前节奏比拉栓还快（射速递减到 0.25s 一发），拉栓不能成为瓶颈，
 		// 所以专注里取 min(拉栓, 当前节奏) —— 否则"每发间隔 -0.25s"会被 8 tick 的拉栓卡住（2026-10-16）。
 		st.boltAt = now + (focus ? Math.min(TkGun.BOLT_TICKS, st.shotCycle) : TkGun.BOLT_TICKS);
-		playShotSound(player, st.focusRamp, p.ammo);
+		playShotSound(player, st.focusRamp, p.ammo, shotMuzzle);
 		// 专注模式打出弹匣最后一发时进入过热。
 		// 进过热会清掉连发队列、把 deployed 复位，并按规则挂上"缓慢 10"。
 		if (focus && p.shotIndex >= TkGun.magazineCapacity(player, true)) {
@@ -10579,19 +10604,26 @@ public class TkGunServer implements ModInitializer {
 	 *
 	 * <p>{@code ramp} 参数留着是为了不改进队侧那几处调用点；现在已经不分单发/连射了。
 	 */
-	private static void playShotSound(ServerPlayerEntity player, int ramp, String ammoId) {
+	private static void playShotSound(ServerPlayerEntity player, int ramp,
+			String ammoId, Vec3d muzzle) {
 		// 无论单发还是专注连射，统一播放素材 `枪击3.ogg`。
 		String path = "";
 		try {
 			path = net.minecraft.util.Identifier.tryParse(ammoId).getPath();
 		} catch (RuntimeException ignored) {
 		}
-		Identifier shot = "bolt".equals(path) ? TkGun.SND_CROSSBOW_FIRE
-				: ("cutting_bolt".equals(path) ? TkGun.SND_SHOT2
-				: ("sculk_bolt".equals(path) ? TkGun.SND_SONIC_SHOT
-				: ("armor_piercing_bolt".equals(path) ? TkGun.SND_GRAPESHOT_FIRE
-				: ("rose_quartz_bolt".equals(path) ? TkGun.SND_GUNSHOT : TkGun.SND_SHOT3))));
-		playSound(player, shot, 0.9F, 1.0F);
+		Identifier shot = switch (path) {
+			case "bolt" -> TkGun.SND_BOLT_FIRE;
+			case "cutting_bolt" -> TkGun.SND_CUTTING_BOLT_FIRE;
+			case "sculk_bolt" -> TkGun.SND_SCULK_BOLT_FIRE;
+			case "explosive_bolt" -> TkGun.SND_EXPLOSIVE_BOLT_FIRE;
+			case "rose_quartz_bolt" -> TkGun.SND_ROSE_QUARTZ_BOLT_FIRE;
+			case "armor_piercing_bolt" -> TkGun.SND_ARMOR_PIERCING_BOLT_FIRE;
+			default -> TkGun.SND_SHOT3;
+		};
+		player.getServerWorld().playSound(null,
+				muzzle.x, muzzle.y, muzzle.z,
+				SoundEvent.of(shot), SoundCategory.PLAYERS, 0.9F, 1.0F);
 	}
 
 	private static void startOverheat(MinecraftServer server, ServerPlayerEntity player) {
@@ -10602,7 +10634,6 @@ public class TkGunServer implements ModInitializer {
 		st.deployed = false;
 		st.focusShots = 0;
 		st.focusRamp = 0;              // 过热/收枪：递增曲线归零
-		restoreLastFocusAmmoSelection(player, st);
 		st.overheatUntil = player.getWorld().getTime() + TkGun.OVERHEAT_TICKS;
 		st.heat = TkGun.HEAT_MAX;
 		if (TkGun.definition(player).id()
@@ -11018,7 +11049,6 @@ public class TkGunServer implements ModInitializer {
 		player.stopUsingItem();
 		player.setSprinting(false);
 		player.removeStatusEffect(StatusEffects.SLOWNESS);
-		restoreLastFocusAmmoSelection(player, st);
 		st.deployed = false;
 		st.focusShots = 0;
 		st.focusRamp = 0;
@@ -11310,7 +11340,18 @@ public class TkGunServer implements ModInitializer {
 			st.mortarSoundMask |= bit;
 			TkGun.KeyframeSound cue = TkGun.KEYFRAME_SOUNDS.get(keys[i]);
 			if (cue != null) {
-				playSound(player, cue.id(), cue.volume(), cue.pitch());
+				if ("mortar_fire".equals(keys[i])
+						&& st.mortarPendingOrigin != null) {
+					player.getServerWorld().playSound(null,
+							st.mortarPendingOrigin.x,
+							st.mortarPendingOrigin.y,
+							st.mortarPendingOrigin.z,
+							SoundEvent.of(cue.id()),
+							SoundCategory.PLAYERS,
+							cue.volume(), cue.pitch());
+				} else {
+					playSound(player, cue.id(), cue.volume(), cue.pitch());
+				}
 			}
 		}
 	}
@@ -11516,7 +11557,7 @@ public class TkGunServer implements ModInitializer {
 
 		boolean thrusterEquipped =
 				com.tk.gun.item.BackpackUpgradeData.canUseJumpThruster(
-						com.tk.gun.item.CombatBackpackItem.equippedStack(player));
+						com.tk.gun.item.BackpackPlatform.stack(player));
 		setState(player.getServer(), player, TkGun.State.SKILL_JUMP,
 				thrusterEquipped ? TkGun.SKILL_JUMP_THRUSTER_MAX_TICKS
 						: TkGun.SKILL_JUMP_MAX_TICKS);
@@ -11641,7 +11682,6 @@ public class TkGunServer implements ModInitializer {
 		st.deployed = true;
 		st.focusShots = 0;
 		st.shotIndex = 1;
-		st.lastFocusAmmo = com.tk.gun.item.GunAmmoData.selectedAmmoId(player);
 		// 快速蹲射意图已经兑现，关掉宽限窗，避免之后一段普通按 Z 还被误判成翻滚快档。
 		st.rollFocusUntil = 0;
 		st.rollFocusRequested = false;
@@ -11824,7 +11864,6 @@ public class TkGunServer implements ModInitializer {
 			return;
 		}
 		clearPendingShots(player, st, "退出专注");
-		restoreLastFocusAmmoSelection(player, st);
 		st.deployed = false;
 		st.focusShots = 0;
 		st.heat = 0.0F;
@@ -11925,6 +11964,7 @@ public class TkGunServer implements ModInitializer {
 	}
 
 	private static void cleanupAllServerStateOnStop() {
+		com.tk.gun.item.BackpackPlatform.clearServerState();
 		removeAllWarBannerLights();
 		for (PState st : STATES.values()) {
 			clearKineticSwordExPulls(st);
@@ -11989,6 +12029,9 @@ public class TkGunServer implements ModInitializer {
 		com.tk.gun.state.PlayerStateLifecycle.resetThunderHammerState(st);
 		com.tk.gun.state.PlayerStateLifecycle.resetSkillJumpAndFall(st);
 		com.tk.gun.state.PlayerStateLifecycle.resetGunDashTimers(st);
+		st.armorDodgeBoostActive = false;
+		st.armorDodgeCooldownUntil = 0L;
+		st.armorDodgeDimension = "";
 		st.heavyGunActive = false;
 		st.heat = 0.0F;
 		st.overheatUntil = 0L;
@@ -12030,7 +12073,7 @@ public class TkGunServer implements ModInitializer {
 		com.tk.gun.state.PlayerStateLifecycle.resetThunderHammerState(st);
 		com.tk.gun.state.PlayerStateLifecycle.resetSkillJumpAndFall(st);
 		com.tk.gun.state.PlayerStateLifecycle.resetGunDashTimers(st);
-		if (now >= st.armorDodgeBoostUntil) {
+		if (!st.armorDodgeBoostActive) {
 			GunStateMachine.clearDash(player);
 		}
 		st.shotSeq++;
@@ -12043,6 +12086,7 @@ public class TkGunServer implements ModInitializer {
 	private static void resetCombatStateForWeaponSwitch(
 			MinecraftServer server, ServerPlayerEntity player, PState st) {
 		long now = player.getWorld().getTime();
+		stopArmorDodge(player, st, now, "weapon switch");
 		clearPendingShots(player, st, "切换武器");
 		clearKineticSwordExPulls(st);
 		clearThunderHammerLaunches(st);
@@ -12068,7 +12112,6 @@ public class TkGunServer implements ModInitializer {
 		st.magLoaded = false;
 		st.lastSavedMag = -1;
 		st.lastSavedAmmo = null;
-		st.lastFocusAmmo = "";
 		GunStateMachine.clearDash(player);
 		removeKineticSwordExGravity(player);
 		player.setNoGravity(false);
@@ -12089,6 +12132,7 @@ public class TkGunServer implements ModInitializer {
 		tickBackpackStates(server);
 		tickWarBannerLights(server);
 		tickWarBannerKnockbacks(server);
+		com.tk.gun.item.BackpackPlatform.tick(server);
 		for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) {
 			enforceLauncherOffhandStorage(player);
 			removeGunFromOffhand(player);
@@ -12097,6 +12141,7 @@ public class TkGunServer implements ModInitializer {
 				cleanupDeadPlayerState(server, player, st);
 				continue;
 			}
+			TkGun.ensureWardenEnergyCore(player);
 			long now = player.getWorld().getTime();
 			if (st.heavyGunActive
 					&& !TkGun.isHeavyCannon(player.getOffHandStack())) {
@@ -12225,7 +12270,7 @@ public class TkGunServer implements ModInitializer {
 			// 过热"不可移动" + 翻滚后的 3 秒加速冲刺（规则都在 GunStateMachine）
 			GunStateMachine.tickImmovable(player, st, now);
 			GunStateMachine.tickAtk3MovementLock(player, st);
-			boolean armorDodgeChanged = tickArmorDodge(st, now);
+			boolean armorDodgeChanged = tickArmorDodge(player, st, now);
 			if (holdingBasicCombatWeapon(player)) {
 				if (player.isOnGround() && st.state != TkGun.State.SKILL_JUMP) {
 					st.basicCombatLastGroundedAt = now;
@@ -12556,7 +12601,7 @@ public class TkGunServer implements ModInitializer {
 						// immediately launches the thruster-enhanced fall attack.
 						boolean thrusterBoost = holdingSilentStorm(player)
 								&& com.tk.gun.item.BackpackUpgradeData.canUseJumpThruster(
-										com.tk.gun.item.CombatBackpackItem.equippedStack(player))
+										com.tk.gun.item.BackpackPlatform.stack(player))
 								&& beginBackpackSpecialThrust(player, now,
 										st.skillJumpStartedAt
 												+ TkGun.SKILL_JUMP_THRUSTER_MAX_TICKS);
@@ -12682,7 +12727,7 @@ public class TkGunServer implements ModInitializer {
 			PState st, long now) {
 		if (!holdingBasicCombatWeapon(player)
 				|| !com.tk.gun.item.BackpackUpgradeData.canUseJumpThruster(
-						com.tk.gun.item.CombatBackpackItem.equippedStack(player))) {
+						com.tk.gun.item.BackpackPlatform.stack(player))) {
 			return false;
 		}
 		long maxDuration = ArmorAbilities.hasBootThruster(player) ? 600L : 200L;
@@ -12834,7 +12879,7 @@ public class TkGunServer implements ModInitializer {
 			PState st, long now) {
 		if (!holdingSilentStorm(player)
 				|| !com.tk.gun.item.BackpackUpgradeData.canUseJumpThruster(
-						com.tk.gun.item.CombatBackpackItem.equippedStack(player))) {
+						com.tk.gun.item.BackpackPlatform.stack(player))) {
 			return false;
 		}
 		long activeUntil = st.skillJumpStartedAt
@@ -13221,7 +13266,6 @@ public class TkGunServer implements ModInitializer {
 		clearPendingShots(player, st, "long airborne landing roll");
 		player.stopUsingItem();
 		player.removeStatusEffect(StatusEffects.SLOWNESS);
-		restoreLastFocusAmmoSelection(player, st);
 		st.deployed = false;
 		st.focusShots = 0;
 		st.focusRamp = 0;
@@ -13436,7 +13480,6 @@ public class TkGunServer implements ModInitializer {
 		st.rollStartedFromFocus = st.deployed;
 		clearPendingShots(player, st, "翻滚离开专注");
 		player.removeStatusEffect(net.minecraft.entity.effect.StatusEffects.SLOWNESS);
-		restoreLastFocusAmmoSelection(player, st);
 		st.deployed = false;
 		st.focusShots = 0;
 		st.focusRamp = 0;
@@ -13579,7 +13622,7 @@ public class TkGunServer implements ModInitializer {
 		if (!player.isOnGround()
 				&& !TkGun.holdingGun(player)
 				&& com.tk.gun.item.BackpackUpgradeData.canUseJumpThruster(
-						com.tk.gun.item.CombatBackpackItem.equippedStack(player))) {
+						com.tk.gun.item.BackpackPlatform.stack(player))) {
 			// Airborne dodge key belongs to the jump backpack thruster.
 			return false;
 		}
@@ -13590,9 +13633,10 @@ public class TkGunServer implements ModInitializer {
 			return false;
 		}
 		st.lastArmorDodgeAt = now;
-		st.armorDodgeCooldownPending = true;
+		st.armorDodgeBoostActive = true;
 		st.armorDodgeCooldownUntil = 0L;
-		st.armorDodgeBoostUntil = now + GunStateMachine.DASH_TICKS;
+		st.armorDodgeDimension =
+				player.getWorld().getRegistryKey().getValue().toString();
 		st.speedBoostUntil = 0L;
 		st.slideBoostApplied = false;
 		// Full armor outside a gun never enters ROLL/SLIDE gun states or the
@@ -13606,16 +13650,15 @@ public class TkGunServer implements ModInitializer {
 		}
 		rebroadcast(player);
 		TkGun.LOGGER.info(
-				"[mechaniciancombat] 全套盔甲翻滚 -> 加速 {} tick，加速结束后冷却 {} tick 玩家={}",
-				GunStateMachine.DASH_TICKS, ARMOR_DODGE_COOLDOWN_TICKS,
+				"[mechaniciancombat] 全套盔甲翻滚 -> 持续加速，打断后冷却 {} tick 玩家={}",
+				ARMOR_DODGE_COOLDOWN_TICKS,
 				player.getName().getString());
 		return true;
 	}
 
 	private static boolean armorDodgeUnavailable(PState st, long now) {
 		return now < st.armorDodgeCooldownUntil
-				|| st.armorDodgeCooldownPending
-				|| now < st.armorDodgeBoostUntil;
+				|| st.armorDodgeBoostActive;
 	}
 
 	private static void startArmorFallbackRoll(ServerPlayerEntity player,
@@ -13644,17 +13687,29 @@ public class TkGunServer implements ModInitializer {
 				speed, player.getName().getString());
 	}
 
-	/** Advances the armor-only sequence: reward first, cooldown second. */
-	private static boolean tickArmorDodge(PState st, long now) {
-		if (st.armorDodgeCooldownPending
-				&& now >= st.armorDodgeBoostUntil) {
-			st.armorDodgeCooldownPending = false;
-			st.armorDodgeBoostUntil = 0L;
-			st.armorDodgeCooldownUntil = now + ARMOR_DODGE_COOLDOWN_TICKS;
-			TkGun.LOGGER.info(
-					"[mechaniciancombat] 全套盔甲加速结束 -> 进入闪避冷却 {} tick",
-					ARMOR_DODGE_COOLDOWN_TICKS);
-			return true;
+	/** Keeps the persistent reward until manually or passively interrupted. */
+	private static boolean tickArmorDodge(ServerPlayerEntity player,
+			PState st, long now) {
+		if (st.armorDodgeBoostActive) {
+			String dimension = player.getWorld().getRegistryKey()
+					.getValue().toString();
+			boolean interrupted = !player.isAlive()
+					|| player.isSpectator()
+					|| player.hasVehicle()
+					|| player.getAbilities().flying
+					|| player.isFallFlying()
+					|| TkGun.holdingGun(player)
+					|| player.handSwinging
+					|| player.isUsingItem()
+					|| isJumpBackpackActive(player)
+					|| SoulAnchorSkillService.isActive(player)
+					|| !com.tk.gun.item.MechanicianUndersuitItem
+							.canUseArmorDodge(player)
+					|| !dimension.equals(st.armorDodgeDimension);
+			if (interrupted) {
+				stopArmorDodge(player, st, now, "passive");
+				return true;
+			}
 		}
 		if (st.armorDodgeCooldownUntil > 0L
 				&& now >= st.armorDodgeCooldownUntil) {
@@ -13664,6 +13719,24 @@ public class TkGunServer implements ModInitializer {
 			return true;
 		}
 		return false;
+	}
+
+	private static boolean stopArmorDodge(ServerPlayerEntity player,
+			PState st, long now, String reason) {
+		if (!st.armorDodgeBoostActive) {
+			return false;
+		}
+		st.armorDodgeBoostActive = false;
+		st.armorDodgeCooldownUntil =
+				now + ARMOR_DODGE_COOLDOWN_TICKS;
+		st.armorDodgeDimension = "";
+		GunStateMachine.tickDash(player, st, now);
+		TkGun.LOGGER.info(
+				"[mechaniciancombat] 全套盔甲加速结束（{}）-> 冷却 {} tick 玩家={}",
+				reason, ARMOR_DODGE_COOLDOWN_TICKS,
+				player.getName().getString());
+		rebroadcast(player);
+		return true;
 	}
 
 	private static void spawnNativeRollVisuals(ServerPlayerEntity player) {
@@ -13845,7 +13918,8 @@ public class TkGunServer implements ModInitializer {
 	 *
 	 * @param damageMult 伤害倍率（现在只有普通单发 1.0 这一个调用方；留参数是为了以后加"蓄力/过载"类效果）
 	 */
-	private static void fireOnce(ServerPlayerEntity player, PState st, float damageMult, String ammoId,
+	private static Vec3d fireOnce(ServerPlayerEntity player, PState st,
+								 float damageMult, String ammoId,
 								 ItemStack ammoStack) {
 		MeleeImpactService.sendGunShotShake(player);
 		ProjectileShotProfile profile = ProjectileShotProfile.create(
@@ -13870,17 +13944,6 @@ public class TkGunServer implements ModInitializer {
 		dir = dir.normalize();
 
 		ServerWorld world = player.getServerWorld();
-		// —— v4 素材（2026-10-16）新加的 `二级加速弹壳` 粒子 ——
-		// 作者给的那 6 帧弹壳，配的动画是"整梭连射（射速越打越快）"，在我们的状态机里对应
-		// **专注里 ramp 上来之后**的那几发：从枪身右侧（抛壳口大概位置 = 枪口往回收 0.6 格）甩出去。
-		if (st.focusRamp >= TkGun.FOCUS_SHOT2_RAMP) {
-			double yaw = Math.toRadians(-player.getYaw());
-			Vec3d right = new Vec3d(Math.cos(yaw), 0.0D, Math.sin(yaw));
-			world.spawnParticles(TkGunParticles.SHELL_BOOST,
-					muzzle.x - dir.x * 0.6D + right.x * 0.2D, muzzle.y + 0.15D,
-					muzzle.z - dir.z * 0.6D + right.z * 0.2D, 1,
-					right.x * 0.35D, 0.2D, right.z * 0.35D, 0.7D);
-		}
 		// ⚠️ 枪口在**模型自己的高度**上（作者把炮扛在腰/胯位置，实测离脚底只有 0.1~0.6 格），
 		//    贴着斜坡/台阶时这个点可能正好在一个方块里面 → 射线 0 距离就"撞"停，像卡壳。
 		//    这里沿枪管方向一点点往前挪，直到离开方块（最多 1.5 格），观感上还是从枪口出来。
@@ -13897,15 +13960,15 @@ public class TkGunServer implements ModInitializer {
 		// 熔铁矢：从枪口定位器发射满蓄力三叉戟，走真实弹丸/附魔/回收。
 		if (profile.is(ProjectileShotProfile.Kind.MOLTEN_TRIDENT)) {
 			spawnMoltenTrident(world, player, muzzle, dir, ammoStack);
-			return;
+			return muzzle;
 		}
 		if (profile.is(ProjectileShotProfile.Kind.GRAPESHOT)) {
 			spawnGrapeshot(world, player, muzzle, dir, profile);
-			return;
+			return muzzle;
 		}
 		if (profile.is(ProjectileShotProfile.Kind.ROSE_QUARTZ)) {
 			spawnRoseQuartz(world, player, muzzle, dir, profile);
-			return;
+			return muzzle;
 		}
 		ProjectileHitResolver.Hit hit = ProjectileHitResolver.resolve(
 				world, player, muzzle, dir, profile.range(),
@@ -13967,6 +14030,7 @@ public class TkGunServer implements ModInitializer {
 		//    现在**全部撤掉**，枪口只留模型自己的表现。
 		// 弹壳本体由模型自带的 shell 骨骼和动画表现；开火时不再额外生成
 		// 原版黑灰色烟雾粒子。
+		return muzzle;
 	}
 
 }

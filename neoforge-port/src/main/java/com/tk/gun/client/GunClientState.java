@@ -108,6 +108,8 @@ public final class GunClientState {
 		public int localFocusPendingUntil;
 		/** Client-side deadline of the roll movement bonus, used only for Alt prediction. */
 		public int dashUntil;
+		/** Full-suit armor acceleration remains active until explicitly interrupted. */
+		public boolean armorDodgeActive;
 		/** Server-authoritative native roll cooldown, mirrored onto the client tick clock. */
 		public int nativeRollReadyAt;
 		/** 滑铲结束后客户端本地屏蔽 Alt 的截止 tick（与服务器 1 秒锁对齐）。 */
@@ -127,6 +129,7 @@ public final class GunClientState {
 			fallAttackTailPose = false;
 			focus = false;
 			dashing = false;
+			armorDodgeActive = false;
 			kineticSwordBoost = false;
 			kineticSwordDraft = false;
 			kineticSwordAccelerationAttack = false;
@@ -280,6 +283,7 @@ public final class GunClientState {
 			e.kineticSwordLandingFromRunJump = false;
 		}
 		e.dashUntil = payload.dashTicks() > 0 ? ticks + payload.dashTicks() : 0;
+		e.armorDodgeActive = payload.armorDodgeActive();
 		e.magAmmo = payload.magAmmo();
 		// 服务端每包都带权威剩余时间；允许快速蹲射结束时用 0 立即解锁。
 		e.aimLockUntil = ticks + payload.aimLockTicks();
@@ -809,8 +813,13 @@ public final class GunClientState {
 	/** 这位玩家现在在**翻滚后的加速冲刺窗口**里吗（服务端广播的 `dashing` 位；禁止右键瞄准）。 */
 	public static boolean dashing(int entityId) {
 		Entry e = ENTRIES.get(entityId);
-		return e != null && (e.kineticSwordBoost
+		return e != null && (e.armorDodgeActive || e.kineticSwordBoost
 				|| e.dashing && ticks < e.dashUntil);
+	}
+
+	public static boolean armorDodgeBoostActive(int entityId) {
+		Entry e = ENTRIES.get(entityId);
+		return e != null && e.armorDodgeActive;
 	}
 
 	/** True while the same dodge key should toggle off a melee dodge reward. */
@@ -825,7 +834,7 @@ public final class GunClientState {
 		if (e == null) {
 			return false;
 		}
-		return dashing(entityId) || ticks < e.nativeRollReadyAt;
+		return e.armorDodgeActive || ticks < e.nativeRollReadyAt;
 	}
 
 	public static boolean meleeGraceActive(int entityId) {

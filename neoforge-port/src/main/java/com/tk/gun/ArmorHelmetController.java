@@ -18,11 +18,17 @@ import net.minecraft.sound.SoundEvent;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** Server-authoritative expansion state for the head piece included with the full suit. */
 public final class ArmorHelmetController {
 	private static final Map<UUID, HelmetSound> HELMET_SOUNDS =
+			new HashMap<>();
+	private static final Set<UUID> DIRTY_HELMETS =
+			ConcurrentHashMap.newKeySet();
+	private static final Map<UUID, HelmetWireState> LAST_SENT_STATES =
 			new HashMap<>();
 	private static final int[] FOLD_SOUND_TICKS = {0, 8, 9};
 	private static final net.minecraft.util.Identifier[] FOLD_SOUNDS = {
@@ -51,6 +57,11 @@ public final class ArmorHelmetController {
 		}
 	}
 
+	private record HelmetWireState(
+			boolean expanded, long transitionStarted, int transitionDuration,
+			String dimension) {
+	}
+
 	private ArmorHelmetController() {
 	}
 
@@ -67,18 +78,41 @@ public final class ArmorHelmetController {
 
 		ServerPlayConnectionEvents.JOIN.register(
 				(handler, sender, server) ->
-						syncAll(handler.getPlayer(), server));
+						onPlayerJoin(handler.getPlayer(), server));
+		ServerPlayConnectionEvents.DISCONNECT.register(
+				(handler, server) ->
+						onPlayerDisconnect(handler.getPlayer().getUuid()));
 
-		// Resend once per second. This restores the state after a client reloads
-		// resources or a spectator starts tracking a player later.
+		// A low-frequency reconciliation catches third-party chest mutations;
+		// normal toggles are sent immediately through the dirty queue.
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			tickHelmetSounds(server);
-			if (server.getTicks() % 20 != 0) {
+			if (server.getTicks() % 20 == 0) {
+				for (ServerPlayerEntity target :
+						server.getPlayerManager().getPlayerList()) {
+					if (!state(target).equals(
+							LAST_SENT_STATES.get(target.getUuid()))) {
+						DIRTY_HELMETS.add(target.getUuid());
+					}
+				}
+			}
+			if (DIRTY_HELMETS.isEmpty()) {
 				return;
 			}
-			for (ServerPlayerEntity viewer :
-					server.getPlayerManager().getPlayerList()) {
-				syncAll(viewer, server);
+			for (UUID uuid : Set.copyOf(DIRTY_HELMETS)) {
+				ServerPlayerEntity target =
+						server.getPlayerManager().getPlayer(uuid);
+				if (target == null) {
+					DIRTY_HELMETS.remove(uuid);
+					LAST_SENT_STATES.remove(uuid);
+					continue;
+				}
+				HelmetWireState state = state(target);
+				if (state.equals(LAST_SENT_STATES.get(uuid))) {
+					DIRTY_HELMETS.remove(uuid);
+					continue;
+				}
+				broadcastTarget(target, state);
 			}
 		});
 	}
@@ -126,10 +160,7 @@ public final class ArmorHelmetController {
 				now, expanded ? ArmorUpgradeData.HELMET_EXPAND_TICKS
 						: ArmorUpgradeData.HELMET_FOLD_TICKS,
 				expanded));
-		for (ServerPlayerEntity viewer :
-				player.getServerWorld().getPlayers()) {
-			send(viewer, player, chest);
-		}
+		broadcastTarget(player);
 	}
 
 	/**
@@ -142,9 +173,10 @@ public final class ArmorHelmetController {
 		if (chest.isEmpty()) {
 			return;
 		}
+		HelmetWireState state = state(chest, player);
 		for (ServerPlayerEntity viewer :
 				player.getServerWorld().getPlayers()) {
-			send(viewer, player, chest);
+			send(viewer, player, state);
 		}
 	}
 
@@ -185,10 +217,7 @@ public final class ArmorHelmetController {
 			return false;
 		}
 		HELMET_SOUNDS.remove(player.getUuid());
-		for (ServerPlayerEntity viewer :
-				player.getServerWorld().getPlayers()) {
-			send(viewer, player, committed);
-		}
+		broadcastTarget(player);
 		TkGun.LOGGER.info(
 				"[mechaniciancombat] Dressing helmet committed closed "
 						+ "player={} before={} after={}",
@@ -253,23 +282,58 @@ public final class ArmorHelmetController {
 				1.0F, 1.0F);
 	}
 
-	private static void syncAll(ServerPlayerEntity viewer, MinecraftServer server) {
+	private static void onPlayerJoin(ServerPlayerEntity viewer,
+			MinecraftServer server) {
 		for (ServerPlayerEntity target :
 				server.getPlayerManager().getPlayerList()) {
 			if (viewer.getServerWorld() != target.getServerWorld()) {
 				continue;
 			}
-			send(viewer, target,
-					ArmorUpgradeData.equippedChestplate(target));
+			HelmetWireState state = state(target);
+			send(viewer, target, state);
+			LAST_SENT_STATES.put(target.getUuid(), state);
 		}
+		broadcastTarget(viewer);
+	}
+
+	private static void onPlayerDisconnect(UUID playerUuid) {
+		DIRTY_HELMETS.remove(playerUuid);
+		LAST_SENT_STATES.remove(playerUuid);
+	}
+
+	private static void broadcastTarget(ServerPlayerEntity target) {
+		broadcastTarget(target, state(target));
+	}
+
+	private static void broadcastTarget(ServerPlayerEntity target,
+			HelmetWireState state) {
+		for (ServerPlayerEntity viewer :
+				target.getServerWorld().getPlayers()) {
+			send(viewer, target, state);
+		}
+		LAST_SENT_STATES.put(target.getUuid(), state);
+		DIRTY_HELMETS.remove(target.getUuid());
+	}
+
+	private static HelmetWireState state(ServerPlayerEntity player) {
+		return state(ArmorUpgradeData.equippedChestplate(player), player);
+	}
+
+	private static HelmetWireState state(ItemStack chest,
+			ServerPlayerEntity player) {
+		return new HelmetWireState(
+				ArmorUpgradeData.helmetExpanded(chest),
+				ArmorUpgradeData.helmetTransitionStarted(chest),
+				ArmorUpgradeData.helmetTransitionDuration(chest),
+				player.getWorld().getRegistryKey().getValue().toString());
 	}
 
 	private static void send(ServerPlayerEntity viewer,
-							 ServerPlayerEntity target, ItemStack chest) {
+			ServerPlayerEntity target, HelmetWireState state) {
 		ServerPlayNetworking.send(viewer, new HelmetStatePayload(
 				target.getUuid(),
-				ArmorUpgradeData.helmetExpanded(chest),
-				ArmorUpgradeData.helmetTransitionStarted(chest),
-				ArmorUpgradeData.helmetTransitionDuration(chest)));
+				state.expanded(),
+				state.transitionStarted(),
+				state.transitionDuration()));
 	}
 }

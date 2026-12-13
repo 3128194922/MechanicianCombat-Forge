@@ -1,4 +1,60 @@
 {
+    "mortar_fire":  {
+                        "sounds":  [
+                                       {
+                                           "name":  "mechaniciancombat:mortar_fire",
+                                           "stream":  false
+                                       }
+                                   ]
+                    },
+    "bolt_fire":  {
+                       "sounds":  [
+                                      {
+                                          "name":  "mechaniciancombat:bolt_fire",
+                                          "stream":  false
+                                      }
+                                  ]
+                   },
+    "cutting_bolt_fire":  {
+                              "sounds":  [
+                                             {
+                                                 "name":  "mechaniciancombat:cutting_bolt_fire",
+                                                 "stream":  false
+                                             }
+                                         ]
+                          },
+    "sculk_bolt_fire":  {
+                            "sounds":  [
+                                           {
+                                               "name":  "mechaniciancombat:sculk_bolt_fire",
+                                               "stream":  false
+                                           }
+                                       ]
+                        },
+    "explosive_bolt_fire":  {
+                                "sounds":  [
+                                               {
+                                                   "name":  "mechaniciancombat:explosive_bolt_fire",
+                                                   "stream":  false
+                                               }
+                                           ]
+                            },
+    "rose_quartz_bolt_fire":  {
+                                  "sounds":  [
+                                                 {
+                                                     "name":  "mechaniciancombat:rose_quartz_bolt_fire",
+                                                     "stream":  false
+                                                 }
+                                             ]
+                              },
+    "armor_piercing_bolt_fire":  {
+                                     "sounds":  [
+                                                    {
+                                                        "name":  "mechaniciancombat:armor_piercing_bolt_fire",
+                                                        "stream":  false
+                                                    }
+                                                ]
+                                 },
     "hit":  {
                 "sounds":  [
                                {

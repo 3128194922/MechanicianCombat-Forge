@@ -18,14 +18,14 @@ public final class BackpackLauncherRules {
 			return false;
 		}
 		BackpackUpgradeData.LauncherType type = BackpackUpgradeData.launcherType(
-				CombatBackpackItem.equippedStack(entity));
+				BackpackPlatform.stack(entity));
 		return type == BackpackUpgradeData.LauncherType.PORTABLE
 				|| type == BackpackUpgradeData.LauncherType.AUTO
 				|| type == BackpackUpgradeData.LauncherType.SUMMON_ANTENNA
 				|| type == BackpackUpgradeData.LauncherType.BATTLE_BANNER
 				|| (type == BackpackUpgradeData.LauncherType.JUMP_THRUSTER
 				&& BackpackUpgradeData.canUseMissileBox(
-						CombatBackpackItem.equippedStack(entity)));
+						BackpackPlatform.stack(entity)));
 	}
 
 	/** Only these installed launchers expose the extra backpack ammunition slot. */
@@ -33,7 +33,7 @@ public final class BackpackLauncherRules {
 		if (entity == null) {
 			return false;
 		}
-		ItemStack backpack = CombatBackpackItem.equippedStack(entity);
+		ItemStack backpack = BackpackPlatform.stack(entity);
 		if (!BackpackUpgradeData.canUseLauncher(backpack)) {
 			return false;
 		}
@@ -47,7 +47,7 @@ public final class BackpackLauncherRules {
 	public static boolean isBattleBannerInstalled(LivingEntity entity) {
 		return entity != null
 				&& BackpackUpgradeData.launcherType(
-						CombatBackpackItem.equippedStack(entity))
+						BackpackPlatform.stack(entity))
 						== BackpackUpgradeData.LauncherType.BATTLE_BANNER;
 	}
 

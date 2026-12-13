@@ -31,6 +31,11 @@ public final class CombatBackpackAccessoryRenderer implements AccessoryRenderer 
 												 float limbAngle, float limbDistance, float tickDelta,
 												 float animationProgress, float headYaw, float headPitch) {
 		// Holding a gun/melee rig renders the backpack from CombatBackpackRigLayer.
+		ItemStack renderStack =
+				BackpackPlatformClientState.renderStack(reference.entity());
+		if (renderStack.isEmpty()) {
+			return;
+		}
 		if (reference.entity() instanceof net.minecraft.entity.player.PlayerEntity player
 				&& TkGun.holdingGun(player)) {
 			return;
@@ -59,8 +64,9 @@ public final class CombatBackpackAccessoryRenderer implements AccessoryRenderer 
 			matrices.translate(0.0F, 12.0F / 16.0F, 0.0F);
 			matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(180.0F));
 			CombatBackpackGeoRenderer.get(
-					CombatBackpackGeoRenderer.usesBannerBackpack(stack)).renderAttached(
-					stack, reference.entity(), matrices, consumers, light, tickDelta);
+					CombatBackpackGeoRenderer.usesBannerBackpack(renderStack))
+					.renderAttached(renderStack, reference.entity(), matrices,
+							consumers, light, tickDelta);
 		} finally {
 			matrices.pop();
 		}

@@ -143,9 +143,12 @@ public final class BackpackAmmoInventory implements Inventory {
 			// persisted ammunition with this inventory's empty initial field.
 			return;
 		}
-		ItemStack backpack = CombatBackpackItem.equippedStack(owner);
+		ItemStack backpack = BackpackPlatform.stack(owner);
 		BackpackAmmoData.setStored(backpack, backing,
 				owner.getWorld().getRegistryManager());
+		if (owner instanceof ServerPlayerEntity serverPlayer) {
+			BackpackPlatform.markSuitChanged(serverPlayer);
+		}
 		lastPersisted = backing.copy();
 	}
 }

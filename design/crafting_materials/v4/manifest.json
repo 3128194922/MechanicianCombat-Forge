@@ -1,0 +1,122 @@
+[
+  {
+    "id": "mechanician_scrap",
+    "version": 4,
+    "texture": "mechaniciancombat:item/mechanician_scrap",
+    "model": "mechaniciancombat:item/mechanician_scrap",
+    "source_sprite": "Wrench.png",
+    "source_pack": "4144_465+ 16x16 Modern Items by RunninBlood",
+    "size": [
+      16,
+      16
+    ],
+    "colors": 12,
+    "opaque": 92,
+    "isolated": 48
+  },
+  {
+    "id": "precision_gear_set",
+    "version": 4,
+    "texture": "mechaniciancombat:item/precision_gear_set",
+    "model": "mechaniciancombat:item/precision_gear_set",
+    "source_sprite": "Clock.png",
+    "source_pack": "4144_465+ 16x16 Modern Items by RunninBlood",
+    "size": [
+      16,
+      16
+    ],
+    "colors": 9,
+    "opaque": 126,
+    "isolated": 43
+  },
+  {
+    "id": "induction_coil",
+    "version": 4,
+    "texture": "mechaniciancombat:item/induction_coil",
+    "model": "mechaniciancombat:item/induction_coil",
+    "source_sprite": "Battery.png",
+    "source_pack": "4144_465+ 16x16 Modern Items by RunninBlood",
+    "size": [
+      16,
+      16
+    ],
+    "colors": 13,
+    "opaque": 99,
+    "isolated": 24
+  },
+  {
+    "id": "fire_control_chip",
+    "version": 4,
+    "texture": "mechaniciancombat:item/fire_control_chip",
+    "model": "mechaniciancombat:item/fire_control_chip",
+    "source_sprite": "Black Floppy Disk.png",
+    "source_pack": "4144_465+ 16x16 Modern Items by RunninBlood",
+    "size": [
+      16,
+      16
+    ],
+    "colors": 8,
+    "opaque": 145,
+    "isolated": 24
+  },
+  {
+    "id": "rose_alloy_plate",
+    "version": 4,
+    "texture": "mechaniciancombat:item/rose_alloy_plate",
+    "model": "mechaniciancombat:item/rose_alloy_plate",
+    "source_sprite": "Plank.png",
+    "source_pack": "4144_465+ 16x16 Modern Items by RunninBlood",
+    "size": [
+      16,
+      16
+    ],
+    "colors": 10,
+    "opaque": 98,
+    "isolated": 65
+  },
+  {
+    "id": "ironfounder_rivet",
+    "version": 4,
+    "texture": "mechaniciancombat:item/ironfounder_rivet",
+    "model": "mechaniciancombat:item/ironfounder_rivet",
+    "source_sprite": "Nail.png",
+    "source_pack": "4144_465+ 16x16 Modern Items by RunninBlood",
+    "size": [
+      16,
+      16
+    ],
+    "colors": 8,
+    "opaque": 59,
+    "isolated": 26
+  },
+  {
+    "id": "arcane_propellant",
+    "version": 4,
+    "texture": "mechaniciancombat:item/arcane_propellant",
+    "model": "mechaniciancombat:item/arcane_propellant",
+    "source_sprite": "Shotgun Shell.png",
+    "source_pack": "4144_465+ 16x16 Modern Items by RunninBlood",
+    "size": [
+      16,
+      16
+    ],
+    "colors": 9,
+    "opaque": 104,
+    "isolated": 26
+  },
+  {
+    "id": "sculk_resonator",
+    "version": 4,
+    "texture": "mechaniciancombat:item/sculk_resonator",
+    "model": "mechaniciancombat:item/sculk_resonator",
+    "source_sprite": "Prism.png",
+    "source_pack": "4144_465+ 16x16 Modern Items by RunninBlood",
+    "size": [
+      16,
+      16
+    ],
+    "colors": 9,
+    "opaque": 110,
+    "isolated": 17
+  }
+]

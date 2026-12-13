@@ -153,19 +153,27 @@ public final class TkGunCommand {
 						.then(CommandManager.argument("player", EntityArgumentType.player())
 								.executes(ctx -> {
 									ServerPlayerEntity p = EntityArgumentType.getPlayer(ctx, "player");
-									ItemStack backpack = new ItemStack(TkGunServer.COMBAT_BACKPACK);
+									ItemStack backpack =
+											p.getEquippedStack(
+													net.minecraft.entity.EquipmentSlot.HEAD);
+									if (!(backpack.getItem()
+											instanceof com.tk.gun.item
+													.MechanicianUndersuitItem)) {
+										ctx.getSource().sendFeedback(() -> Text.literal(
+												"mechaniciancombat: 目标未穿戴套装底衣"), false);
+										return 0;
+									}
 									com.tk.gun.item.BackpackUpgradeData.installCore(backpack);
 									com.tk.gun.item.BackpackUpgradeData.setLauncherType(
 											backpack,
 											com.tk.gun.item.BackpackUpgradeData.LauncherType.JUMP_THRUSTER);
 									com.tk.gun.item.BackpackUpgradeData.setCoreSlot(backpack, 0);
 									com.tk.gun.item.BackpackUpgradeData.setLauncherSlot(backpack, 1);
-									io.wispforest.accessories.api.AccessoriesCapability
-											.getOptionally(p)
-											.ifPresent(capability -> capability.equipAccessory(backpack));
+									com.tk.gun.item.BackpackPlatform
+											.markSuitChanged(p);
 									p.currentScreenHandler.syncState();
 									ctx.getSource().sendFeedback(() -> Text.literal(
-											"mechaniciancombat: 已装备跳跃背包 -> " + p.getName().getString()), false);
+											"mechaniciancombat: 已写入底衣跳跃背包 -> " + p.getName().getString()), false);
 									return 1;
 								})))
 				.then(CommandManager.literal("jumpstart")

@@ -182,10 +182,46 @@ Invoke-Native (Join-Path $build "package.log") "Release archive" {
             --manifest (Join-Path $build "MANIFEST.MF") -C $stage .
 }
 
+$repoRoot = Split-Path $root -Parent
+$sourceRevision = ""
+$sourceDirty = $false
+try {
+    $sourceRevision = (& git -C $repoRoot rev-parse HEAD 2>$null).Trim()
+    $sourceDirty = @(& git -C $repoRoot status --porcelain 2>$null).Count -gt 0
+} catch {
+    $sourceRevision = "unknown"
+    $sourceDirty = $true
+}
+$entries = @(& $jar tf $output)
+Assert-Success "Artifact manifest entry scan"
+$buildSource = Get-Content -LiteralPath `
+        (Join-Path $root "src\main\java\com\tk\gun\TkGun.java") -Raw
+$buildMatch = [regex]::Match($buildSource,
+        'public static final String BUILD = "([^"]+)"')
+$buildLabel = if ($buildMatch.Success) { $buildMatch.Groups[1].Value } else { "" }
+$manifest = [ordered]@{
+    artifact = [IO.Path]::GetFileName($output)
+    build = $buildLabel
+    builtAtUtc = [DateTimeOffset]::UtcNow.ToString("o")
+    sourceRevision = $sourceRevision
+    sourceDirty = $sourceDirty
+    sha256 = (Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash
+    bytes = (Get-Item -LiteralPath $output).Length
+    entries = $entries.Count
+    classes = @($entries | Where-Object { $_ -like "*.class" }).Count
+    nestedClasses = @($entries |
+            Where-Object { $_ -like "*`$*.class" }).Count
+}
+$manifestPath = "$output.manifest.json"
+$manifest | ConvertTo-Json -Depth 4 |
+    Set-Content -LiteralPath $manifestPath -Encoding UTF8
+
 if ($InstallDir) {
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
     Copy-Item -LiteralPath $output -Destination $InstallDir -Force
 }
 
 Get-Item -LiteralPath $output |
+    Select-Object FullName, Length, LastWriteTime
+Get-Item -LiteralPath $manifestPath |
     Select-Object FullName, Length, LastWriteTime

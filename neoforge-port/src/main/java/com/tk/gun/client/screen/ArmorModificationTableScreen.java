@@ -116,15 +116,6 @@ public final class ArmorModificationTableScreen
 				close();
 				return true;
 			}
-			if (com.tk.gun.client.TkGunClient.BACKPACK_ACTION_KEY
-					.matchesKey(keyCode, scanCode)) {
-				com.tk.gun.client.TkGunClient
-						.suppressMountedStationUiKey(1);
-				ClientPlayNetworking.send(
-						new com.tk.gun.net.ArmorDressingInteractPayload(
-								handler.pos(), 1));
-				return true;
-			}
 		}
 		return super.keyPressed(keyCode, scanCode, modifiers);
 	}

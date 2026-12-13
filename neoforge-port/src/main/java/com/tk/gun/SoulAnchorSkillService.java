@@ -111,11 +111,9 @@ public final class SoulAnchorSkillService {
 
 	private static boolean hasInstalledModules(
 			net.minecraft.entity.player.PlayerEntity player) {
-		ItemStack chest = ArmorUpgradeData.equippedChestplate(player);
-		ItemStack legs = player.getEquippedStack(
-				net.minecraft.entity.EquipmentSlot.LEGS);
-		return ArmorUpgradeData.hasPart(chest, ArmorPartItem.Kind.C3)
-				&& ArmorUpgradeData.hasPart(legs, ArmorPartItem.Kind.T1);
+		return ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C3)
+				&& ArmorUpgradeData.hasSuitPart(
+						player, ArmorPartItem.Kind.T1);
 	}
 
 	public static boolean press(ServerPlayerEntity player, boolean sprintingAtPress) {
@@ -801,11 +799,9 @@ public final class SoulAnchorSkillService {
 	}
 
 	private static boolean isArmorStillInstalled(ServerPlayerEntity player) {
-		ItemStack chest = ArmorUpgradeData.equippedChestplate(player);
-		ItemStack legs = player.getEquippedStack(
-				net.minecraft.entity.EquipmentSlot.LEGS);
-		return ArmorUpgradeData.hasPart(chest, ArmorPartItem.Kind.C3)
-				&& ArmorUpgradeData.hasPart(legs, ArmorPartItem.Kind.T1);
+		return ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C3)
+				&& ArmorUpgradeData.hasSuitPart(
+						player, ArmorPartItem.Kind.T1);
 	}
 
 	private static void broadcastStatus(ServerPlayerEntity player,

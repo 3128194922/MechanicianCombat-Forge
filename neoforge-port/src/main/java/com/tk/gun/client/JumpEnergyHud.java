@@ -3,8 +3,8 @@ package com.tk.gun.client;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.tk.gun.TkGun;
 import com.tk.gun.item.BackpackAmmoData;
+import com.tk.gun.item.BackpackPlatform;
 import com.tk.gun.item.BackpackUpgradeData;
-import com.tk.gun.item.CombatBackpackItem;
 import com.tk.gun.net.CombatBackpackStatusPayload;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
@@ -49,7 +49,7 @@ public final class JumpEnergyHud {
 				|| !HelmetClientState.isVisorOccluded(client.player)) {
 			return;
 		}
-		ItemStack backpack = CombatBackpackItem.equippedStack(client.player);
+		ItemStack backpack = BackpackPlatform.stack(client.player);
 		if (!BackpackUpgradeData.canUseJumpThruster(backpack)) {
 			return;
 		}

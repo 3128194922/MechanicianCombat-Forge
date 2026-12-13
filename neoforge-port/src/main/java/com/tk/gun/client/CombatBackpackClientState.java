@@ -2,8 +2,8 @@ package com.tk.gun.client;
 
 import com.tk.gun.TkGun;
 import com.tk.gun.item.CombatBackpackAnimation;
-import com.tk.gun.item.CombatBackpackItem;
 import com.tk.gun.item.BackpackAmmoData;
+import com.tk.gun.item.BackpackPlatform;
 import com.tk.gun.item.BackpackUpgradeData;
 import com.tk.gun.net.CombatBackpackStatusPayload;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
@@ -65,7 +65,7 @@ public final class CombatBackpackClientState {
 		}
 		BackpackUpgradeData.LauncherType launcherType =
 				BackpackUpgradeData.launcherType(
-						CombatBackpackItem.equippedStack(player));
+						BackpackPlatform.stack(player));
 		if (launcherType == BackpackUpgradeData.LauncherType.NONE
 				|| launcherType == BackpackUpgradeData.LauncherType.JUMP_THRUSTER) {
 			return;
@@ -94,7 +94,7 @@ public final class CombatBackpackClientState {
 	}
 
 	public static boolean triggerMissileBoxStart(ClientPlayerEntity player) {
-		ItemStack backpack = CombatBackpackItem.equippedStack(player);
+		ItemStack backpack = BackpackPlatform.stack(player);
 		if (!BackpackUpgradeData.canUseMissileBox(backpack)
 				|| !BackpackAmmoData.stored(player)
 						.isOf(net.minecraft.item.Items.FIREWORK_ROCKET)) {
@@ -170,13 +170,13 @@ public final class CombatBackpackClientState {
 			return;
 		}
 		Entry entry = ENTRIES.computeIfAbsent(player.getId(), ignored -> new Entry());
-		if (CombatBackpackItem.equippedStack(player).isEmpty()) {
+		if (BackpackPlatform.stack(player).isEmpty()) {
 			reset(player.getId());
 			return;
 		}
 		BackpackUpgradeData.LauncherType equippedLauncher =
 				BackpackUpgradeData.launcherType(
-						CombatBackpackItem.equippedStack(player));
+						BackpackPlatform.stack(player));
 		boolean summonPreviewActive =
 				equippedLauncher == BackpackUpgradeData.LauncherType.SUMMON_ANTENNA
 				&& (entry.phase == CombatBackpackStatusPayload.PHASE_SUMMON_READY

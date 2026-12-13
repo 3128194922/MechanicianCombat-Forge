@@ -13,9 +13,6 @@ import net.minecraft.registry.RegistryWrapper;
 import net.minecraft.screen.slot.Slot;
 import net.minecraft.server.network.ServerPlayerEntity;
 
-import java.util.ArrayList;
-import java.util.Iterator;
-import java.util.List;
 import java.util.UUID;
 
 /** Persistent ammunition stored by an ammo-using combat backpack. */
@@ -24,18 +21,12 @@ public final class BackpackAmmoData {
 			"mechaniciancombat_backpack_stored_ammo";
 	private static final String BACKPACK_ID =
 			"mechaniciancombat_backpack_id";
-	private static final List<PendingAmmoReturn> PENDING_RETURNS =
-			new ArrayList<>();
-
-	private record PendingAmmoReturn(UUID playerUuid, UUID backpackId,
-			ItemStack backpackTemplate, ItemStack storedAmmo) {
-	}
 
 	public static ItemStack stored(LivingEntity entity) {
 		if (entity == null) {
 			return ItemStack.EMPTY;
 		}
-		ItemStack backpack = CombatBackpackItem.equippedStack(entity);
+		ItemStack backpack = BackpackPlatform.stack(entity);
 		ItemStack decoded = stored(backpack,
 				entity.getWorld().getRegistryManager());
 		return BackpackLauncherRules.usesAmmoStorage(entity)
@@ -53,7 +44,7 @@ public final class BackpackAmmoData {
 	public static void setStored(ItemStack backpack, ItemStack stack,
 			RegistryWrapper.WrapperLookup registries) {
 		if (backpack == null || backpack.isEmpty()
-				|| !(backpack.getItem() instanceof CombatBackpackItem)) {
+				|| !BackpackUpgradeData.isCarrier(backpack)) {
 			return;
 		}
 		if (stack != null && !stack.isEmpty()) {
@@ -81,7 +72,7 @@ public final class BackpackAmmoData {
 			return false;
 		}
 		return storageAccepts(
-				CombatBackpackItem.equippedStack(entity), stack);
+				BackpackPlatform.stack(entity), stack);
 	}
 
 	private static boolean storageAccepts(ItemStack backpack,
@@ -114,7 +105,7 @@ public final class BackpackAmmoData {
 
 	public static int maxStoredCount(LivingEntity entity, ItemStack stack) {
 		return entity == null ? 0 : maxStoredCount(
-				CombatBackpackItem.equippedStack(entity), stack);
+				BackpackPlatform.stack(entity), stack);
 	}
 
 	private static int maxStoredCount(ItemStack backpack, ItemStack stack) {
@@ -136,7 +127,7 @@ public final class BackpackAmmoData {
 		if (offhand.isEmpty()) {
 			return;
 		}
-		ItemStack backpack = CombatBackpackItem.equippedStack(player);
+		ItemStack backpack = BackpackPlatform.stack(player);
 		ItemStack incoming = offhand.copy();
 		inventory.setStack(PlayerInventory.OFF_HAND_SLOT, ItemStack.EMPTY);
 		storeIncoming(player, backpack, incoming);
@@ -148,7 +139,7 @@ public final class BackpackAmmoData {
 
 	public static boolean storeIncoming(ServerPlayerEntity player,
 			ItemStack incoming) {
-		return storeIncoming(player, CombatBackpackItem.equippedStack(player),
+		return storeIncoming(player, BackpackPlatform.stack(player),
 				incoming);
 	}
 
@@ -181,7 +172,7 @@ public final class BackpackAmmoData {
 	}
 
 	public static boolean consumeOne(ServerPlayerEntity player) {
-		ItemStack backpack = CombatBackpackItem.equippedStack(player);
+		ItemStack backpack = BackpackPlatform.stack(player);
 		RegistryWrapper.WrapperLookup registries =
 				player.getServerWorld().getRegistryManager();
 		ItemStack stored = stored(backpack, registries);
@@ -195,7 +186,7 @@ public final class BackpackAmmoData {
 	}
 
 	public static void returnStoredIfUnsupported(ServerPlayerEntity player) {
-		ItemStack backpack = CombatBackpackItem.equippedStack(player);
+		ItemStack backpack = BackpackPlatform.stack(player);
 		if (backpack.isEmpty()) {
 			return;
 		}
@@ -227,20 +218,20 @@ public final class BackpackAmmoData {
 		if (stored.isEmpty()) {
 			return;
 		}
-		PENDING_RETURNS.removeIf(pending ->
-				pending.playerUuid().equals(player.getUuid())
-						&& ItemStack.areEqual(
-								pending.backpackTemplate(), backpack));
-		PENDING_RETURNS.add(new PendingAmmoReturn(
-				player.getUuid(), backpackId(backpack),
-				backpack.copy(), stored.copy()));
+		BackpackAmmoReturnState state =
+				BackpackAmmoReturnState.get(player);
+		if (state == null) {
+			return;
+		}
+		state.enqueue(player.getUuid(), backpackId(backpack),
+				backpack, stored);
 		processPendingAmmoReturns(player);
 	}
 
 	/** Clears only the persisted slot payload, without consuming the backpack. */
 	public static void clearStored(ItemStack backpack) {
 		if (backpack == null || backpack.isEmpty()
-				|| !(backpack.getItem() instanceof CombatBackpackItem)) {
+				|| !BackpackUpgradeData.isCarrier(backpack)) {
 			return;
 		}
 		NbtComponent.set(DataComponentTypes.CUSTOM_DATA, backpack,
@@ -250,7 +241,7 @@ public final class BackpackAmmoData {
 	/** Assigns the identity used to find the real stack after an unequip. */
 	public static void ensureBackpackId(ItemStack backpack) {
 		if (backpack == null || backpack.isEmpty()
-				|| !(backpack.getItem() instanceof CombatBackpackItem)
+				|| !BackpackUpgradeData.isCarrier(backpack)
 				|| backpackId(backpack) != null) {
 			return;
 		}
@@ -260,23 +251,19 @@ public final class BackpackAmmoData {
 	}
 
 	public static void tickAmmoReturns(ServerPlayerEntity player) {
-		ensureBackpackId(CombatBackpackItem.equippedStack(player));
+		ensureBackpackId(BackpackPlatform.stack(player));
 		processPendingAmmoReturns(player);
-	}
-
-	public static void discardPendingAmmoReturns(UUID playerUuid) {
-		PENDING_RETURNS.removeIf(pending ->
-				pending.playerUuid().equals(playerUuid));
 	}
 
 	private static void processPendingAmmoReturns(
 			ServerPlayerEntity player) {
-		Iterator<PendingAmmoReturn> iterator = PENDING_RETURNS.iterator();
-		while (iterator.hasNext()) {
-			PendingAmmoReturn pending = iterator.next();
-			if (!pending.playerUuid().equals(player.getUuid())) {
-				continue;
-			}
+		BackpackAmmoReturnState state =
+				BackpackAmmoReturnState.get(player);
+		if (state == null) {
+			return;
+		}
+		for (BackpackAmmoReturnState.Entry pending :
+				state.entriesFor(player.getUuid())) {
 			ItemStack actual = findUnequippedBackpack(player, pending);
 			if (actual.isEmpty()) {
 				continue;
@@ -289,13 +276,14 @@ public final class BackpackAmmoData {
 			clearStored(actual);
 			player.getInventory().offerOrDrop(stored);
 			markChanged(player);
-			iterator.remove();
+			state.consume(pending.transactionId());
 		}
 	}
 
 	private static ItemStack findUnequippedBackpack(
-			ServerPlayerEntity player, PendingAmmoReturn pending) {
-		ItemStack equipped = CombatBackpackItem.equippedStack(player);
+			ServerPlayerEntity player,
+			BackpackAmmoReturnState.Entry pending) {
+		ItemStack equipped = BackpackPlatform.stack(player);
 		UUID equippedId = backpackId(equipped);
 		PlayerInventory inventory = player.getInventory();
 		for (int slot = 0; slot < inventory.size(); slot++) {
@@ -326,9 +314,10 @@ public final class BackpackAmmoData {
 	}
 
 	private static boolean matchesRemovedBackpack(ItemStack candidate,
-			PendingAmmoReturn pending, ItemStack equipped, UUID equippedId) {
+			BackpackAmmoReturnState.Entry pending,
+			ItemStack equipped, UUID equippedId) {
 		if (candidate == null || candidate.isEmpty()
-				|| !(candidate.getItem() instanceof CombatBackpackItem)
+				|| !BackpackUpgradeData.isCarrier(candidate)
 				|| candidate == equipped) {
 			return false;
 		}
@@ -340,6 +329,7 @@ public final class BackpackAmmoData {
 	}
 
 	public static void markChanged(ServerPlayerEntity player) {
+		BackpackPlatform.markSuitChanged(player);
 		player.getInventory().markDirty();
 		player.playerScreenHandler.syncState();
 		if (player.currentScreenHandler != player.playerScreenHandler) {

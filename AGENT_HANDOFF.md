@@ -1,6 +1,6 @@
 # Mechanician Combat 项目交接
 
-> 快照日期：2026-12-10
+> 快照日期：2026-12-14
 > 适用对象：继续维护 Fabric / NeoForge 双端版本的 Codex 或人工开发者
 > 工作区：`D:\codex\mod`
 > Git 仓库：`D:\codex\mod\rebuild`
@@ -12,12 +12,23 @@
 必须遵守以下规则：
 
 1. **不要执行 `git reset --hard`、`git checkout --`、全仓清理或覆盖式合并。**
-2. 当前构建与测试端版本：Fabric 与 NeoForge 双端已同步至 `r1505`（Git `main` 同步至 `r1486`，`r1505` 本地已构建并部署）。
-3. Fabric 与 NeoForge 是两套源码（`D:\codex\mod\rebuild\mod` 与 `D:\codex\mod\rebuild\neoforge-port`），目前已恢复双端版本同步至 `r1505`。
+2. Fabric 端已按要求暂停更新并停留在 `r1506`；NeoForge 端当前重构版本为 `r1532`。Git `main` 在本次推送前最近提交仍为 `88c064d`。
+3. Fabric 与 NeoForge 是两套源码（`D:\codex\mod\rebuild\mod` 与 `D:\codex\mod\rebuild\neoforge-port`）；当前处于临时单端维护状态，后续只修改 NeoForge，直到用户恢复 Fabric。
 4. 修改源码使用补丁工具，避免格式化整个仓库。
 5. 非启动崩溃、视觉、手感和游戏内功能验证由用户手动测试。Agent 只可对构建、日志、Mixin 崩溃、资源引用等可机器验证事项下结论。
 6. 用户环境使用中文和 PowerShell。路径含中文或空格时要使用 `-LiteralPath` 或单引号。
 7. 未经用户明确要求，不要提交或推送 GitHub。
+8. 未获更长保留要求时，每个受管备份目录和 `build-r*`/根 `dist` 构建历史都只保留最近 10 个版本；使用 `tools\maintain-workspace.ps1` 维护。
+
+OpenChamber“项目1”的完整历史优化与决策已整理到：
+
+```text
+D:\codex\mod\rebuild\OPENCHAMBER_PROJECT1_HANDOFF.md
+```
+
+该文档覆盖 `r1388-r1505` 的功能演进、Fabric 暂停/恢复边界、空降仓、迫击、重炮背负、F1 推进、战斗背包重构、电浆弹和蹲射真对齐。
+
+当前发布验收门槛见 `ACCEPTANCE_MATRIX.md`；未通过该矩阵时不得继续扩张新玩法。
 
 ## 2. 当前版本与产物
 
@@ -29,24 +40,24 @@
 | Java 包 | `com.tk.gun` |
 | 分支 | `main` |
 | 远端 | `https://github.com/OrcosD-art/MechanicianCombat.git` |
-| Fabric 产物 | `D:\codex\mod\rebuild\dist\MechanicianCombat-r1505.jar` |
+| Fabric 产物 | `D:\codex\mod\rebuild\dist\MechanicianCombat-r1506.jar` |
 | NeoForge 产物 | `D:\codex\mod\rebuild\neoforge-port\dist\MechanicianCombat-1.21.1-neoforge-1.0.0.jar` |
 
 测试端已安装：
 
 ```text
 Fabric:
-D:\Game\mc\测试端\.minecraft\versions\1.21.1-Fabric 0.18.2\mods\MechanicianCombat-r1505.jar
+D:\Game\mc\测试端\.minecraft\versions\1.21.1-Fabric 0.18.2\mods\MechanicianCombat-r1506.jar
 
 NeoForge:
-D:\Game\mc\测试端\.minecraft\versions\1.21.1-neoforge\mods\MechanicianCombat-1.21.1-neoforge-r1505.jar
+D:\Game\mc\测试端\.minecraft\versions\1.21.1-neoforge\mods\MechanicianCombat-1.21.1-neoforge-r1532.jar
 ```
 
-旧版 `r1387` 备份位于 `D:\codex\mod\rebuild\backups\r1387-before-state-machine-refactor-20261205`（含双端源码与 jar）；测试端旧包分别保存在 `mods\.mod-backups\pre-r1388`～`pre-r1505`。
+旧版 `r1387` 备份位于 `D:\codex\mod\rebuild\backups\r1387-before-state-machine-refactor-20261205`（含双端源码与 jar）。各受管备份目录现已按默认策略裁剪为最近 10 个版本，不再无限累积。
 
 注意：
 
-- `r1505` 是本地构建/迭代标识，不等于 Git 提交或正式 release。
+- `r1506/r1507/r1508/r1509/r1510/r1511/r1512/r1513/r1514/r1515/r1516/r1517/r1518/r1519/r1520/r1521/r1522/r1523/r1524/r1525/r1526/r1527/r1528/r1529/r1530/r1531/r1532` 是本地构建/迭代标识，不等于 Git 提交或正式 release。
 - Fabric 构建脚本仍把 `fabric.mod.json` 内的 `${version}` 写成 `1.0.0`。
 - NeoForge 的 `neoforge.mods.toml` 版本为 `1.0.0-neoforge`。
 - “测试端已安装”只表示文件已部署，不表示最新视觉、手感和多人表现已经由用户验收。
@@ -141,7 +152,7 @@ NeoForge 测试端：
 D:\Game\mc\测试端\.minecraft\versions\1.21.1-neoforge\mods
 ```
 
-安装新版本前，把旧 mod 移入对应 `mods\.mod-backups\pre-rXXXX`。安装到工作区外可能需要用户授权。
+安装新版本前，把旧 mod 移入对应 `mods\.mod-backups\pre-rXXXX`。安装到工作区外可能需要用户授权。未获更长保留要求时，运行 `tools\maintain-workspace.ps1` 将每个受管备份目录裁剪到最近 10 个版本，并清理白名单内的可再生缓存。
 
 当前主要前置：
 
@@ -188,14 +199,17 @@ D:\Game\mc\测试端\.minecraft\versions\1.21.1-neoforge\mods
 - `BowgunRig.java`：GeckoLib 玩家 rig、动画选择、上层/下层通道、弹壳控制器、锁链控制器。
 - `net\*.java`：状态、开火、跳跃和技能同步（`GunStatePayload` 已将 21 个布尔字段压缩为单个 `VarInt` 位掩码，需两端同版本）。
 
-`TkGun.State` 同时服务枪械和近战。已包含：
+`TkGun.State` 同时服务枪械、迫击和近战。当前包含：
 
 ```text
 IDLE, AIM, RUN, FIRE, OVERHEAT, INSPECT, SLIDE, ROLL,
 SLIDE_READY, AIM_FAST, AIM_SLIDE, AIM_HOLD, OVER, RELOAD,
 AIM_ROLL, ROLL_TO_IDLE, MELEE, SKILL_JUMP,
-FORTRESS_SKILL_*, FALL_ATTACK, FALL_ATTACK_RECOVERY, ROLL_TO_RUN
+MORTAR_READY, MORTAR_HOLD, MORTAR_FIRE, MORTAR_OVER,
+FALL_ATTACK, FALL_ATTACK_RECOVERY, ROLL_TO_RUN
 ```
+
+旧版 `FORTRESS_SKILL_*` 已在 `r1413` 删除，不要再恢复。
 
 新增状态时必须同步检查：
 
@@ -430,6 +444,227 @@ textures\gui\helmet_screen\...
 - 饱食度图标两行起点为 `(338,319)` 与 `(346,327)`，步进 `8px`（对齐 `HUD位置参照.png` 与 `armor_integrated_hud.png` 空槽）。
 - 守护图腾位置当前为 `239,320`，尺寸 `7×7`。
 - 小键盘 `5` 用于 HUD 布局编辑/保存的调试入口。
+
+`r1506` 将原来分离的盔甲改装台与背包改装台合并为统一技能树界面：
+
+- 着装台内按 E 打开 `EquipmentModificationScreen`，再次按 E 关闭。
+- 着装台内不再使用 X 打开背包改装页；背包功能键 X 在正常工作台中仍保留。
+- `textures/gui/container/equipment_modification_frame.png` 来自 ASE 的 `图层 1`。
+- `textures/gui/container/equipment_skill_tree.png` 来自 ASE 的 `level`，当前仅保留其中的锁图样 UV；旧节点底图不再整张绘制。
+- 左侧 `(7,7)-(86,76)` 透明窗口现在显示固定“战甲 / 背包”双页，不再通过拖动寻找节点。
+- 右侧 `(98,7)-(167,76)` 黑色区域固定渲染玩家和装备。
+- 节点操作由 `EquipmentModificationScreenHandler` 服务端校验，网络包为 `EquipmentTreeActionPayload`。
+- 足部推进器节点归属 `跳跃推进器 -> F1 足部推进器 -> 推进导弹舱` 的背包升级分支。
+
+NeoForge `r1507` 修复了统一改装台 E 键无响应：新 ScreenHandler 必须同时加入 `NeoForgeClientBootstrap.menuScreens()` 的注册类型列表和 `createScreen()` 分派。NeoForge 不使用 `TkGunClient` 中的反射式屏幕注册分支，遗漏该平台注册会导致日志出现：
+
+```text
+Failed to create screen for menu type: mechaniciancombat:equipment_modification
+```
+
+NeoForge `r1508` 在统一界面下方加入 C/T/F 三个只读盔甲显示槽，显示当前胸甲、护腿、战靴及其中已装零件；三槽右侧为卸除整套盔甲按钮。着装台在玩家无完整盔甲时，只要已装备战斗背包，也可进入背包专用改装状态，盔甲树根节点保持禁用。
+
+NeoForge `r1509` 按最新 `Sprite-0001.ase` 的 `图层1` 美术位置完成校准：
+
+- C/T/F 三个只读盔甲槽分别位于界面坐标 `(98,80)`、`(116,80)`、`(134,80)`，直接与美术槽框重合，不再额外绘制临时槽框或文字。
+- 卸除整套盔甲按钮位于 `(151,79)`，尺寸 `17x17`。
+- 战旗节点不再依赖技能树底图中的烘焙图标，改为在节点 `(48,80)` 的 `16x16` 格内绘制实际 `war_banner` 物品图标；同时清除了底图该格原有的 66 个烘焙图标像素，避免叠影和偏心。原始技能树贴图备份位于 `D:\codex\mod\rebuild\backups\r1509-banner-node-original\equipment_skill_tree.png`。
+- 无完整盔甲但已装备战斗背包的玩家仍可进入着装台；此时仅背包节点可操作。
+
+NeoForge `r1510` 将背包改装件按底图已有槽位拆分为三行：
+
+- 第一行：战旗 `(48,80)`、便携发射器 `(80,80)`、自动发射器 `(112,80)`。
+- 第二行：召唤天线 `(48,112)`、铸造傀儡胶囊 `(80,112)`、重炮胶囊 `(112,112)`。
+- 第三行：跳跃推进器 `(48,144)`、F1 足部推进器 `(80,144)`、推进导弹舱 `(112,144)`。
+- 天线与推进器仍分别作为各自胶囊/推进件的前置节点，只调整展示行，不改变服务端升级规则。
+
+NeoForge `r1511` 增加技能树装配状态显示：
+
+- 未装备节点不再显示零件图标，改为引用 `equipment_skill_tree.png` 中 `(116,18)` 的 `8x12` 锁图样。
+- 可装配节点悬停时恢复对应真实物品模型，并使用 GUI 高亮色 `#ACFF1A` 着色显示零件造型。
+- 可装配判定同时检查父节点、对应装备载体以及玩家背包内是否持有该零件；仅满足视觉显示，最终安装仍由服务端重新校验。
+
+NeoForge `r1512` 统一了已装配节点的最终渲染：
+
+- 移除 `EquipmentTreeNode` 中已无必要的 `bakedIcon` 标记。
+- 已装配节点会清除槽位内部底图，再直接绘制对应真实 `ItemStack` 模型，因此保留原物品颜色、材质、GUI 旋转和特殊样式。
+
+NeoForge `r1513` 完成技能树显示反馈补全：
+
+- 已装配节点移除整格半透明绿色覆盖，仅保留原物品模型与 `#ACFF1A` 单线边框。
+- 可装配但未悬停的节点显示暗绿色边框；悬停时切换为荧光绿零件造型。
+- 不可装配节点保持暗锁；悬停提示区分缺少前置、缺少装备载体、缺少背包零件。
+- 节点右下角显示玩家背包内对应零件的持有数量，最高显示 `99+`。
+- 装备分支的连接路径使用低亮度绿色，悬停已装配或可装配节点时高亮该节点到根节点的路径。
+- 新增中英文可装配、缺少前置、装备载体、持有数量等界面文本。
+
+NeoForge `r1514` 修复卸载推进器后技能树残留彩色零件：
+
+- 根因是技能树直接读取客户端玩家装备栈，而 C/T/F 下方槽位读取 ScreenHandler 已同步的显示栈；仅修改同一装备物品组件时两者可能不同步。
+- 新增 `ArmorDisplay` 快照，节点激活、前置判断、可装配状态、路径高亮和悬停提示统一使用 C/T/F 同步槽位中的胸甲、护腿、战靴。
+- 卸载足部推进器后，槽位与技能树会在同一帧切换为锁状态，不再依赖滞后的客户端实体装备组件。
+
+NeoForge `r1515` 按“测试内容可遗弃”前提完成结构重构：
+
+- 战甲模块改为两域中央状态：C1/C2/C3/T1/F1 统一存储在底衣的 `mechaniciancombat_suit_part_stacks` 组件中；背包模块继续存储在背包物品自身。
+- 胸甲、护腿、战靴仅承担装备载体、模型、属性与装备条件，不再分别保存战甲模块。
+- 卸下整套战甲时，中央战甲模块先原子返回到玩家背包；背包进入物品栏失败时按原规则掉落在玩家位置。
+- `hasSuitPart` 成为核心效果查询入口，护盾、图腾、肩盾、灵魂锁链、灵魂之锚、足部推进器及对应渲染均读取中央状态。
+- 统一改装界面改为固定“战甲 / 背包”双页，取消拖动和 `240x176` 画布；两页节点压缩到现有 `80x70` 窗口。
+- 战甲页只显示底衣、防御链和灵魂链；背包页按主发射器、召唤线、推进线三行排列。
+- NeoForge 不再注册旧装甲/背包改装页；旧页面源码暂时保留但不作为运行时入口。
+- 此版本不做旧测试存档迁移，旧装备件中的模块数据不会自动转入底衣中央状态。
+
+NeoForge `r1516` 调整全套装甲非持械闪避：
+
+- 初始翻滚后 `+50%` 移速和击退免疫持续存在，不再按固定 60 tick 自动结束。
+- 再次按闪避键会关闭加速，但不会触发第二次物理翻滚。
+- 停止移动和受到伤害不会打断加速。
+- 攻击/使用物品、套装或背包核心失效、切换本模组武器、跳跃推进器/锚技能接管、上载具、飞行、死亡和维度切换仍会终止加速。
+- 无论手动还是被动终止，统一进入 10 tick 冷却。
+- 网络状态新增明确的 `armorDodgeActive` 位，客户端可在持续阶段识别第二次按键并发送关闭请求。
+
+NeoForge `r1517` 同步重炮六类弹药发射音效：
+
+- 熔铁弩矢使用 `bolt_fire`，来源 `箭弩弹发射.ogg`。
+- 切割弹使用 `cutting_bolt_fire`，来源 `切割弹发射.ogg`。
+- 幽匿弹使用 `sculk_bolt_fire`，来源 `幽匿弹发射.ogg`。
+- 爆破弹使用 `explosive_bolt_fire`，来源 `爆破弹发射.ogg`。
+- 玫瑰石英弹使用 `rose_quartz_bolt_fire`，来源 `玫瑰石英弹发射.ogg`。
+- 电浆弹仍然对应内部路径 `armor_piercing_bolt`，使用 `armor_piercing_bolt_fire`，来源 `电浆弹发射.ogg`。
+- 六条音效均已加入 `sounds.json`，由服务端在对应出伤帧播放。
+
+NeoForge `r1518` 补齐重炮开火音效的声道和定位要求：
+
+- 熔铁、切割、幽匿和电浆四个双声道 OGG 已做 L/R 平均下混并重编码为 Vorbis 单声道；爆破和玫瑰石英原本即为单声道。
+- `fireOnce()` 现在返回本发最终枪口坐标；`playShotSound()` 接收该 `Vec3d`。
+- 六类弹药开火声由 `world.playSound(null, muzzle.x, muzzle.y, muzzle.z, ...)` 在玩家附近的世界枪口位置播放，不再按玩家方块坐标播放。
+
+NeoForge `r1519` 再次同步更新后的重炮发射音效：
+
+- 箭弩弹源改为新的双声道 MP3，导入后下混为 44.1 kHz 单声道 `bolt_fire.ogg`。
+- 爆破弹替换为新双声道 OGG，导入后下混为 44.1 kHz 单声道 `explosive_bolt_fire.ogg`。
+- 电浆弹替换为新 44.1 kHz 单声道 OGG，并同步到 `armor_piercing_bolt_fire.ogg`。
+- 新增独立 `mortar_fire.ogg`，来源 `迫击技能发射.ogg`；迫击 `MORTAR_FIRE` 不再借用 `gunshot3`。
+- 迫击开火音效在 `mortarPendingOrigin` 的实际炮口/发射起点播放。
+- 切割、幽匿、玫瑰石英源内容未变化，保留已同步资源。
+
+NeoForge `r1520` 移除抛壳粒子：
+
+- 删除 `SHELL_BOOST` 粒子类型及注册。
+- 删除 `fireOnce()` 中专注 ramp 达到阈值后的抛壳生成逻辑。
+- 删除 NeoForge/Fabric 客户端粒子工厂注册和 `ShellBoostParticle` 渲染类。
+- 删除 `particles/shell_boost.json` 与 `shell_boost_0..5.png` 六帧贴图。
+
+NeoForge `r1521` 部署守望职业基础接口：
+
+- 技能节点新增 `SkillRole`：`CORE`、`PREREQUISITE`、`PASSIVE`、`ACTIVE`、`RESERVED`、`MODULE`。
+- 改装界面改为“守望 / 预留”双页；旧战甲/背包页不再显示。
+- 守望路线：`背包（能量核心） -> 守护图腾 -> 肩盾（被动）/ 战旗（主动）`。
+- 肩盾后续增加预留节点，固定锁定并提示尚未开放。
+- 完整战甲 + 战斗背包会自动确保背包能量核心开启，不要求额外核心物品。
+- 守望节点继续复用现有 C1、C2 和战旗状态，因此图腾复活、肩盾和战旗效果保持原联动。
+- 预留页显示后续职业协议占位提示。
+
+NeoForge `r1522` 补齐全套装备默认能量核心：
+
+- `TkGun.ensureWardenEnergyCore()` 在服务端玩家 tick 中执行。
+- 完整战甲 + 战斗背包会自动启用核心，不再依赖背包核心物品。
+- 打开改装界面和点击守望核心节点时也会立即补写核心状态。
+
+NeoForge `r1523` 同步更新的守望技能树视觉与横向滚动：
+
+- 从最新 `Sprite-0001.ase` 重新导出 `level-watch` 和 `图层 1`。
+- `level-watch` 可见区域为 `(7,7)-(240,77)`，高度与图层1透明窗口一致。
+- 守望节点重新对齐到新树的亮色槽位：核心 `(16,16)`、图腾 `(48,16)`、肩盾 `(80,16)`、战旗 `(48,48)`、预留节点 `(112,16)`。
+- 原“守望/预留”页签被移除，直接显示完整水平树。
+- 在左侧透明区域内滚动鼠标滚轮可横向平移树图，每档 16 像素，范围 `0..176`。
+- 节点命中检测同步应用横向偏移，滚动后仍可正常悬停和点击。
+
+NeoForge `r1524` 改为套甲内建虚拟背包：
+
+- 移除背包染色注册和创造栏展示，删除 17 套彩色背包的物品模型、实体贴图、物品贴图与配方，共 67 个资源文件。
+- `CombatBackpackItem` 不再允许玩家手动装备；只有标记为 Warden 虚拟平台的背包例外。
+- 完整战甲成立后，服务端自动向 Accessories `back` 栏注入隐藏虚拟背包，并自动启用能量核心。
+- 未穿完整战甲时自动移除该虚拟背包，因此背包模型只在完整套装状态下显示。
+- 旧存档中手工装备的实体背包会被退回玩家背包，并替换为虚拟平台。
+- 最新 `Sprite-0001.ase` 的 `level-watch` 与 `图层 1` 已重新导出。
+- 守望节点继续使用彩色真实物品图标；未解锁节点显示锁图标。
+- 最左侧能量核心解锁后不再绘制物品模型，而是直接显示 `level-watch` 中的核心图案。
+
+NeoForge `r1525` 清理染色背包残留：
+
+- 删除中英文语言文件中的全部彩色战斗背包名称和旧 Tooltip 键。
+- 彩色背包的物品注册、模型、贴图、配方、Accessories 标签和创造栏入口均已无残留。
+
+NeoForge `r1526` 修复技能树实时状态并移除额外绿色覆盖：
+
+- ScreenHandler 新增隐藏虚拟背包同步槽，技能树不再直接读取可能滞后的客户端 Accessories 数据。
+- `ArmorDisplay` 增加同步背包快照；核心、图腾、肩盾和战旗状态统一由同步槽计算。
+- 安装、替换、清除节点后通过 `sendContentUpdates()` 同步底衣与虚拟背包，节点状态随下一次内容同步刷新。
+- 删除技能树动态绿色路径、已装配绿色边框、可装配绿色边框及绿色填充。
+- 保留关卡美术自身颜色、真实物品图标、锁图标和白色悬停框。
+
+NeoForge `r1527` 统一腰射与蹲射弹种选择：
+
+- 删除 `lastFocusAmmo` 和 `restoreLastFocusAmmoSelection()`。
+- 进入蹲射、退出蹲射、过热和翻滚离开专注时不再自动切换弹药槽。
+- 腰射与蹲射统一读取枪械唯一的 `GunAmmoData.Selected` 槽。
+- 两种模式继续保留各自射速、容量、伤害、换弹与连射行为。
+- 弹药 HUD 增加“腰射 / 蹲射”模式标识，弹种名称跨模式保持一致。
+
+NeoForge `r1528` 预置背包平台解耦与装配站显隐接口：
+
+- 新增 `BackpackPlatform` 中央门面。所有发射器、炮台、推进器、弹药、技能树、HUD、战旗和饰品槽外运行逻辑统一通过 `stack()` 读取背包平台状态。
+- 新增独立的模型显隐语义：`stack()` 始终保持功能运行，渲染层统一通过 `renderStack()` 决定是否绘制背包，隐藏模型不会停用背包能力。
+- 虚拟背包通过 `mechaniciancombat_backpack_visible` 持久化可见性；缺省值保持显示，兼容旧存档。
+- 新增 C2S `mechaniciancombat:backpack_platform_toggle` 与 S2C `mechaniciancombat:backpack_platform_state`。切换请求必须匹配当前玩家骑乘中的着装台坐标，并校验完整战甲与背包平台解锁状态。
+- 新增客户端入口 `BackpackPlatformClientState.requestVisibility(stationPos, visible)`，后续装配站隐藏/显示按钮可直接调用，无需再接触 Accessories。
+- 玩家原生模型、持枪/持剑 rig 和着装台预览三处背包渲染均已改用显隐后的平台栈。
+- 服务端每秒广播一次权威平台状态，并在进入激活着装台、切换显隐时立即广播，兼容多人观察和迟加入客户端。
+- Accessories 暂时仍作为虚拟背包存储与原生玩家渲染适配器；业务调用已收敛到 `BackpackPlatform`/`CombatBackpackItem` 适配边界，后续迁移到玩家附件或工作站数据时无需改功能模块。
+
+NeoForge `r1529` 将背包装载数据迁入底衣：
+
+- 底衣现在是背包模块、专用弹药、胶囊绑定和显隐状态的唯一持久化根；背包功能只在完整套装成立时激活，卸甲后数据随底衣物品保留。
+- `BackpackPlatform.stack()` 改为读取底衣；`BackpackUpgradeData` 与 `BackpackAmmoData` 同时识别底衣载体，发射器、炮台、推进器、HUD 和技能树无需各自迁移。
+- 首次加载会把旧 Accessories 虚拟背包中以 `mechaniciancombat_backpack_` 开头的组件复制到底衣，将迁移标记写入 `mechaniciancombat_suit_backpack_migrated`，随后清空虚拟背包弹药载荷并删除虚拟背包。
+- 新增 `CombatBackpackFeatureRenderer`，背包模型直接由底衣数据生成渲染视图；背包/近战 rig 仍由 `CombatBackpackRigLayer` 处理。
+- 移除战斗背包 Accessories 渲染器注册。`CombatBackpackItem` 的 Accessories API 仅保留为旧存档迁移适配，不再参与新建、运行状态或渲染。
+- `jumpkit` 调试指令改为直接写入底衣，不再尝试装备独立背包物品。
+- 底衣数据变更后会通过授权装备事务刷新头部装备组件，确保服务端持久化和多人客户端同步。
+- `r1529` 已进入测试存档验证：日志记录旧背包成功迁移、着装台卸甲成功，未出现异常或崩溃。仍需用户确认背包模型、弹药、显隐和重新穿齐后的模块树视觉状态。
+
+NeoForge `r1530` 保留卸甲后的装甲配件安装：
+
+- 着装台的整套卸甲流程不再调用 `clearSuitParts()`，不会自动拆下 C1/C2/C3/T1/F1。
+- 装甲配件仍完整保存在底衣的 `mechaniciancombat_suit_part_stacks`，与背包模块、弹药和显隐数据共存于同一底衣物品。
+- 卸甲后只移除物理盔甲和底衣；重新着装同一底衣后，已装配件直接恢复。
+- 配件返还仅由技能树中手动点击已激活节点触发，沿用现有前置联动：卸载 C1 同时卸载 C2，卸载 C3 同时卸载 T1。
+
+NeoForge `r1531` 状态同步与底衣数据版本化：
+
+- `BackpackPlatform` 改为 dirty 状态集合：状态变化立即入队，每 tick 只广播变化玩家，不再每秒执行全体玩家 × 全体观察者的 O(n²) 同步。
+- 每 10 tick 对在线玩家执行一次 O(n) 安全校准，用于捕捉第三方代码直接更换外甲造成的状态变化。
+- 登录时新客户端会收到所有在线玩家的背包状态；玩家自己的状态同时广播给已有观察者。
+- 头盔开合状态同步采用相同模型：变化立即广播，每秒仅做低频校准，不再对所有观察者重发全部玩家。
+- 弹药装填/消耗虽然会刷新底衣组件，但公共“解锁/显隐”状态未变化时不会再产生背包状态包。
+- 底衣加入 `mechaniciancombat_suit_schema_version`，当前版本为 `2`。
+- schema `<2` 的存档会先迁移旧 Accessories 虚拟背包，再将旧胸甲/腿甲/靴甲中的 C1/C2/C3/T1/F1 组件合并到底衣，最后写入版本 2。
+- 重复登录不会重复执行迁移；实测日志只出现一次 `suit data schema 0 -> 2`。
+- 新增 `ACCEPTANCE_MATRIX.md`，固定存档迁移、装甲装卸、背包数据、多人同步、状态性能与战斗回归的发布门槛。
+- 当前阶段冻结新玩法扩张；未通过验收矩阵的新系统不得进入主线发布。
+
+NeoForge `r1532` 工程健康与交付链补强：
+
+- 删除内存态 `BackpackAmmoData.PENDING_RETURNS` 路径，改为世界持久化的 `BackpackAmmoReturnState` 事务账本。
+- 待归还弹药记录包含事务 UUID、玩家 UUID、背包 ID、完整背包模板、归还物品和创建时间；相同背包重复入队会去重。
+- 玩家断线不再丢弃待归还记录；重连后的 tick 会继续查找对应背包并完成归还。存档损坏的单条账本会安全跳过，不影响世界加载。
+- NeoForge 构建现在自动生成 `MechanicianCombat-1.21.1-neoforge-1.0.0.jar.manifest.json`，记录 build、UTC 时间、源码 commit、dirty 状态、SHA-256、条目数、类数和嵌套类数。
+- 新增 `tools\verify-artifact.ps1`，部署前比较源产物和测试端 jar 的 SHA、条目和类数量。
+- 新增 `tools\check-runtime-health.ps1`，区分模组自身类加载失败与可选前置 Mixin 噪音，并输出机器可读健康结果。
+- 新增 `TRIAGE_CARD.md`，固定 CNFE、Mixin、依赖超时、启动崩溃和弹药守恒的首个排查动作。
+- `r1532` 已进入测试世界：source/deployed 哈希一致，模组类加载失败 0，server tick 异常 0，schema 未重复迁移。
 
 重要：`armor_integrated_hud_missing.txt` 是资源时代留下的“缺失清单”，其中部分文字已经落后于当前实现。例如它仍描述黑色空槽显示。**实现行为以 Java 绘制逻辑和最新用户要求为准，不以该 TXT 为最终事实源。**
 
@@ -700,6 +935,8 @@ client\ShoulderSurfBridge.java
 ## 15. 最近需要手动验收的改动
 
 以下改动已有源码和构建产物，但仍应由用户在测试端确认：
+
+`r1399-r1505` 的完整交接、关键参数和回归点见 `OPENCHAMBER_PROJECT1_HANDOFF.md`。其中重点包括三门重炮副手持有/背负、通用空投胶囊、迫击模式、F1 推进战靴、战斗背包重构、电浆弹、蹲射 A+B 真对齐及常态跳跃动画。
 
 - **r1398 背包 A/B 组旋转/位移符号修复**：`CombatBackpackPoseAnimation` 对 Blockbench 原生导出的 Bedrock 动画（`ready` / `CD` / `aim` / `Maintenance`）按 GeckoLib 规则对 X/Y 旋转与 X 位移取反（保留已预取反的跳跃推进器片段不变），修复普通/召唤天线/自动/便携背包 A/B 舱盖反转与 B 组闭合翻转 180° 问题。
 - **r1397 召唤天线实时准星标记 + 战旗背包动画彻底隔离**：

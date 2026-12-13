@@ -1295,6 +1295,10 @@ public class TkGunServer implements ModInitializer {
 				Registries.SCREEN_HANDLER,
 				TkGun.id("armor_modification_table"),
 				com.tk.gun.screen.ArmorModificationTableScreenHandler.TYPE);
+		Registry.register(
+				Registries.SCREEN_HANDLER,
+				TkGun.id("equipment_modification"),
+				com.tk.gun.screen.EquipmentModificationScreenHandler.TYPE);
 		ARMOR_DRESSING_STATION = Registry.register(
 				Registries.BLOCK,
 				TkGun.id("armor_dressing_station"),
@@ -1699,6 +1703,9 @@ public class TkGunServer implements ModInitializer {
 				com.tk.gun.net.ArmorDressingInteractPayload.ID,
 				com.tk.gun.net.ArmorDressingInteractPayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(
+				com.tk.gun.net.EquipmentTreeActionPayload.ID,
+				com.tk.gun.net.EquipmentTreeActionPayload.CODEC);
+		PayloadTypeRegistry.playC2S().register(
 				com.tk.gun.net.ArmorDressingUnequipPayload.ID,
 				com.tk.gun.net.ArmorDressingUnequipPayload.CODEC);
 		ServerPlayNetworking.registerGlobalReceiver(
@@ -1707,6 +1714,15 @@ public class TkGunServer implements ModInitializer {
 						com.tk.gun.block.ArmorDressingStationBlock
 								.interactExtended(context.player(),
 										payload.stationPos(), payload.page())));
+		ServerPlayNetworking.registerGlobalReceiver(
+				com.tk.gun.net.EquipmentTreeActionPayload.ID,
+				(payload, context) -> context.server().execute(() -> {
+					if (context.player().currentScreenHandler
+							instanceof com.tk.gun.screen
+									.EquipmentModificationScreenHandler equipment) {
+						equipment.handleNode(context.player(), payload.nodeId());
+					}
+				}));
 		ServerPlayNetworking.registerGlobalReceiver(
 				com.tk.gun.net.ArmorDressingUnequipPayload.ID,
 				(payload, context) -> context.server().execute(() -> {

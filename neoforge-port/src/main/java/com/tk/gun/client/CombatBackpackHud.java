@@ -1,8 +1,8 @@
 package com.tk.gun.client;
 
-import com.tk.gun.item.CombatBackpackItem;
 import com.tk.gun.item.BackpackUpgradeData;
 import com.tk.gun.item.BackpackLauncherRules;
+import com.tk.gun.item.BackpackPlatform;
 import com.tk.gun.net.CombatBackpackStatusPayload;
 import com.tk.gun.TkGunServer;
 import net.minecraft.client.MinecraftClient;
@@ -52,9 +52,9 @@ public final class CombatBackpackHud {
 		int id = client.player.getId();
 		BackpackUpgradeData.LauncherType launcherType =
 				BackpackUpgradeData.launcherType(
-						CombatBackpackItem.equippedStack(client.player));
+						BackpackPlatform.stack(client.player));
 		boolean backpackVisible = BackpackUpgradeData.canUseLauncher(
-				CombatBackpackItem.equippedStack(client.player));
+				BackpackPlatform.stack(client.player));
 		if (backpackVisible) {
 			renderBackpack(context, client, id, launcherType);
 		}

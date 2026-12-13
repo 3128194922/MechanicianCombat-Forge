@@ -65,7 +65,6 @@ public class TkGunClient implements ClientModInitializer {
 	private static boolean armorStationSneakDown = false;
 	private static boolean armorStationHelmetDown = false;
 	private static boolean armorStationInventoryUiDown = false;
-	private static boolean armorStationBackpackUiDown = false;
 	/** 左键已经连着按了多少 tick（用来区分"轻点"和"按住连发"）。 */
 	private static int attackHeldTicks = 0;
 	/** Z（或改键后的那个键）上一 tick 是否按着 —— 自己做边沿检测，不依赖原版 KeyBinding。 */
@@ -1086,8 +1085,6 @@ public class TkGunClient implements ClientModInitializer {
 				.register(com.tk.gun.TkGunParticles.EXPLOSIVE_BOLT_IMPACT,
 						EnergyParticle.HitFactory::new);
 		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
-				.register(com.tk.gun.TkGunParticles.SHELL_BOOST, ShellBoostParticle.Factory::new);
-		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
 				.register(com.tk.gun.TkGunParticles.MUZZLE_GLOW, MuzzleGlowParticle.Factory::new);
 		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
 				.register(com.tk.gun.TkGunParticles.CUTTING_EXPLO, EnergyParticle.CuttingFactory::new);
@@ -1262,6 +1259,10 @@ public class TkGunClient implements ClientModInitializer {
 								new net.minecraft.util.math.Vec3d(
 										payload.x(), payload.y(), payload.z()))));
 		ClientPlayNetworking.registerGlobalReceiver(
+				com.tk.gun.net.BackpackPlatformStatePayload.ID,
+				(payload, context) -> context.client().execute(() ->
+						BackpackPlatformClientState.apply(payload)));
+		ClientPlayNetworking.registerGlobalReceiver(
 				com.tk.gun.net.ExLaunchConvergePayload.ID,
 				(payload, context) -> context.client().execute(() ->
 						ExLaunchConvergeParticle.spawnForEntity(
@@ -1288,12 +1289,9 @@ public class TkGunClient implements ClientModInitializer {
 			com.tk.gun.client.screen.BackpackModificationTableScreen
 					.registerClientScreen();
 			com.tk.gun.client.screen.ArmorModificationTableScreen.registerClientScreen();
+			com.tk.gun.client.screen.EquipmentModificationScreen
+					.registerClientScreen();
 			com.tk.gun.client.screen.RecipeEditorScreen.registerClientScreen();
-		}
-		for (com.tk.gun.item.CombatBackpackItem backpack :
-				com.tk.gun.TkGunServer.COMBAT_BACKPACKS) {
-			io.wispforest.accessories.api.client.AccessoriesRendererRegistry.registerRenderer(
-					backpack, com.tk.gun.client.CombatBackpackAccessoryRenderer::new);
 		}
 		net.fabricmc.fabric.api.client.rendering.v1.ArmorRenderer.register(
 				new com.tk.gun.client.MechanicianArmorRenderer(),
@@ -1301,10 +1299,6 @@ public class TkGunClient implements ClientModInitializer {
 				com.tk.gun.TkGunServer.MECHANICIAN_CHESTPLATE,
 				com.tk.gun.TkGunServer.MECHANICIAN_LEGGINGS,
 				com.tk.gun.TkGunServer.MECHANICIAN_BOOTS);
-		io.wispforest.accessories.api.client.AccessoriesRendererRegistry.onReload();
-		TkGun.LOGGER.info("[mechaniciancombat] 战斗背包 Accessories 渲染器={}",
-				io.wispforest.accessories.api.client.AccessoriesRendererRegistry
-						.getRenderer(com.tk.gun.TkGunServer.COMBAT_BACKPACK).getClass().getSimpleName());
 
 		ClientTickEvents.END_CLIENT_TICK.register(TkGunClient::tick);
 		ClientTickEvents.END_CLIENT_TICK.register(
@@ -1339,7 +1333,6 @@ public class TkGunClient implements ClientModInitializer {
 		armorStationSneakDown = false;
 		armorStationHelmetDown = false;
 		armorStationInventoryUiDown = false;
-		armorStationBackpackUiDown = false;
 		attackHeldTicks = 0;
 		attackWasDown = false;
 		meleeAttackDown = false;
@@ -1859,10 +1852,16 @@ public class TkGunClient implements ClientModInitializer {
 		boolean armorDodge = !holdingGunNow
 				&& com.tk.gun.item.MechanicianUndersuitItem
 						.canUseArmorDodge(client.player);
+		boolean armorDodgeActive = armorDodge
+				&& GunClientState.armorDodgeBoostActive(client.player.getId());
 		boolean armorDodgeLocked = armorDodge
 				&& (GunClientState.armorDodgeLocked(client.player.getId())
 						|| JumpBackpackClientState.consumesAirborneRollKey(client));
-		if (rollDown && !rollKeyDown
+		if (rollDown && !rollKeyDown && armorDodgeActive) {
+			ClientPlayNetworking.send(new GunRollPayload(
+					0.0F, 0.0F, false, true));
+			TkGun.LOGGER.info("[mechaniciancombat] 闪避键按下 -> 关闭全套盔甲加速");
+		} else if (rollDown && !rollKeyDown
 				&& (holdingGunNow || armorDodge)
 				&& !armorDodgeLocked
 				&& !JumpBackpackClientState.consumesAirborneRollKey(client)
@@ -1952,7 +1951,7 @@ public class TkGunClient implements ClientModInitializer {
 		float sideways = (keyDown(client, client.options.leftKey) ? 1.0F : 0.0F)
 				- (keyDown(client, client.options.rightKey) ? 1.0F : 0.0F);
 		if (Math.abs(forward) < 0.01F && Math.abs(sideways) < 0.01F) {
-			return new GunRollPayload(0.0F, 0.0F, false);
+			return new GunRollPayload(0.0F, 0.0F, false, false);
 		}
 		double yaw = Math.toRadians(
 				SprintDirectionCorrection.movementCameraYaw(client));
@@ -1966,7 +1965,7 @@ public class TkGunClient implements ClientModInitializer {
 		boolean backward = forward < -0.01F
 				&& !ShoulderCouplingState.requiresDecoupledView(client);
 		return new GunRollPayload((float) direction.x, (float) direction.z,
-				backward);
+				backward, false);
 	}
 
 	static boolean keyDown(MinecraftClient client, KeyBinding binding) {
@@ -1997,9 +1996,9 @@ public class TkGunClient implements ClientModInitializer {
 		boolean backpackActionRaw = isInputDown(client, backpackActionKey);
 		if (client.currentScreen == null && client.player != null
 				&& com.tk.gun.item.BackpackUpgradeData.canUseLauncher(
-						com.tk.gun.item.CombatBackpackItem.equippedStack(client.player))) {
+						com.tk.gun.item.BackpackPlatform.stack(client.player))) {
 			boolean missileBox = com.tk.gun.item.BackpackUpgradeData.canUseMissileBox(
-					com.tk.gun.item.CombatBackpackItem.equippedStack(client.player));
+					com.tk.gun.item.BackpackPlatform.stack(client.player));
 			boolean soulAnchorLock =
 					SoulAnchorSkillClientState.active(client.player.getId());
 			boolean battleBanner =
@@ -2200,7 +2199,6 @@ public class TkGunClient implements ClientModInitializer {
 			armorStationSneakDown = false;
 			armorStationHelmetDown = false;
 			armorStationInventoryUiDown = false;
-			armorStationBackpackUiDown = false;
 			return false;
 		}
 		boolean sneak = client.options.sneakKey.isPressed();
@@ -2212,18 +2210,11 @@ public class TkGunClient implements ClientModInitializer {
 
 		InputUtil.Key inventoryKey = bindingKey(
 				client.options.inventoryKey, GLFW.GLFW_KEY_E);
-		InputUtil.Key stationKey = bindingKey(
-				BACKPACK_ACTION_KEY, GLFW.GLFW_KEY_X);
 		boolean inventoryKeyDown = isInputDown(client, inventoryKey);
-		boolean stationKeyDown = isInputDown(client, stationKey);
 		boolean gameplayScreen = client.currentScreen == null;
 		if (gameplayScreen
 				&& inventoryKeyDown && !armorStationInventoryUiDown) {
 			toggleMountedStationPage(client, stationPos, 0);
-		}
-		if (gameplayScreen
-				&& stationKeyDown && !armorStationBackpackUiDown) {
-			toggleMountedStationPage(client, stationPos, 1);
 		}
 		InputUtil.Key helmetKey = bindingKey(
 				HELMET_TOGGLE_KEY, GLFW.GLFW_KEY_G);
@@ -2236,35 +2227,26 @@ public class TkGunClient implements ClientModInitializer {
 		}
 		armorStationHelmetDown = helmetKeyDown;
 		armorStationInventoryUiDown = inventoryKeyDown;
-		armorStationBackpackUiDown = stationKeyDown;
-		backpackActionDown = stationKeyDown;
 		return true;
 	}
 
 	public static void suppressMountedStationUiKey(int page) {
-		if (page == 0) {
-			armorStationInventoryUiDown = true;
-		} else {
-			armorStationBackpackUiDown = true;
-		}
+		armorStationInventoryUiDown = true;
 	}
 
 	private static void toggleMountedStationPage(MinecraftClient client,
 			BlockPos stationPos, int page) {
-		boolean armorPage = client.currentScreen
+		boolean equipmentPage = client.currentScreen
 				instanceof com.tk.gun.client.screen
-						.ArmorModificationTableScreen;
-		boolean backpackPage = client.currentScreen
-				instanceof com.tk.gun.client.screen
-						.BackpackModificationTableScreen;
-		if ((page == 0 && armorPage) || (page == 1 && backpackPage)) {
+						.EquipmentModificationScreen;
+		if (equipmentPage) {
 			client.player.closeHandledScreen();
 			client.setScreen(null);
 			return;
 		}
 		ClientPlayNetworking.send(
 				new com.tk.gun.net.ArmorDressingInteractPayload(
-						stationPos, page));
+						stationPos, 0));
 	}
 
 }

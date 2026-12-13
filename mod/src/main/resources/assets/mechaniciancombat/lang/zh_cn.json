@@ -245,5 +245,14 @@
     "message.mechaniciancombat.fortress_capsule.gun_missing":  "未在背包、潜影盒或末影箱中找到已绑定的重炮 [%s]",
     "message.mechaniciancombat.fortress_drop_pod.returned":  "旧空降仓内未取出的重炮已退回背包",
     "message.mechaniciancombat.fortress_drop_pod.dropped":  "背包已满，旧空降仓内未取出的重炮已掉落在原仓位置",
+    "screen.mechaniciancombat.equipment_tree":  "装甲与背包改装",
+    "equipment_tree.mechaniciancombat.selected":  "已选择",
+    "equipment_tree.mechaniciancombat.unselected":  "未选择",
+    "equipment_tree.mechaniciancombat.parent":  "前置节点：%s",
+    "equipment_tree.mechaniciancombat.drag_hint":  "左键节点改装，拖动空白处平移技能树",
+    "message.mechaniciancombat.equipment_tree.prerequisite":  "需要先选择：%s",
+    "message.mechaniciancombat.equipment_tree.missing_item":  "缺少配件：%s",
+    "message.mechaniciancombat.equipment_tree.armor_missing":  "需要穿戴完整机械师战甲",
+    "message.mechaniciancombat.equipment_tree.backpack_missing":  "需要装备战斗背包",
     "screen.mechaniciancombat.hud_layout":  "HUD 布局编辑"
 }

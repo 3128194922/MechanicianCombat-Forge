@@ -27,11 +27,6 @@ public final class TkGunParticles {
 	public static final SimpleParticleType ENERGY_XPLO = FabricParticleTypes.simple(true);
 	/** Explosive-bolt impact effect using the original orange xplo2 texture strip. */
 	public static final SimpleParticleType EXPLOSIVE_BOLT_IMPACT = FabricParticleTypes.simple(true);
-	/**
-	 * **二级加速弹壳**（素材 v4 `粒子\二级加速弹壳.png`，6 帧 48x48）：
-	 * 专注连射射速提上来之后，每出一发甩出去的弹壳（见 `TkGunServer#fireOnce`）。
-	 */
-	public static final SimpleParticleType SHELL_BOOST = FabricParticleTypes.simple(true);
 	/** 枪口自发光辉光（与 fire1..4 枪口焰同为 5 tick，由亮到暗）。 */
 	public static final SimpleParticleType MUZZLE_GLOW = FabricParticleTypes.simple(true);
 	/** Cutting-round impact effect (6 frames from 粒子/切割弹/cutting.png). */
@@ -92,7 +87,6 @@ public final class TkGunParticles {
 		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("energy_xplo"), ENERGY_XPLO);
 		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("explosive_bolt_impact"),
 				EXPLOSIVE_BOLT_IMPACT);
-		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("shell_boost"), SHELL_BOOST);
 		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("muzzle_glow"), MUZZLE_GLOW);
 		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("cutting_explo"), CUTTING_EXPLO);
 		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("sonic_boom"), SONIC_BOOM);
@@ -121,8 +115,8 @@ public final class TkGunParticles {
 		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE,
 				TkGun.id("kinetic_sword_ex3_dust_pillar"),
 				KINETIC_SWORD_EX3_DUST_PILLAR);
-		TkGun.LOGGER.info("[mechaniciancombat] 粒子已注册: {} / {} / {} / {} / {} / {} / {} / {} / {} / {} / {}", TkGun.id("heat_vent"),
-				TkGun.id("energy_converge"), TkGun.id("energy_xplo"), TkGun.id("shell_boost"),
+		TkGun.LOGGER.info("[mechaniciancombat] 粒子已注册: {} / {} / {} / {} / {} / {} / {} / {} / {} / {}", TkGun.id("heat_vent"),
+				TkGun.id("energy_converge"), TkGun.id("energy_xplo"),
 				TkGun.id("muzzle_glow"), TkGun.id("sonic_boom"), TkGun.id("grapeshot_impact"),
 				TkGun.id("rose_quartz_explo"), TkGun.id("rose_quartz_trail"),
 				TkGun.id("thunder"), TkGun.id("flash"));

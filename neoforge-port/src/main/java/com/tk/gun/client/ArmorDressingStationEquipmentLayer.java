@@ -1,7 +1,6 @@
 package com.tk.gun.client;
 
 import com.tk.gun.block.ArmorDressingStationBlockEntity;
-import com.tk.gun.item.CombatBackpackItem;
 import net.minecraft.client.network.AbstractClientPlayerEntity;
 import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.render.VertexConsumer;
@@ -69,7 +68,8 @@ public final class ArmorDressingStationEquipmentLayer
 
 		// 2. Render equipped Combat Backpack on the chest bone.
 		if ("chest".equals(boneName)) {
-			ItemStack backpack = CombatBackpackItem.equippedStack(player);
+			ItemStack backpack =
+					BackpackPlatformClientState.renderStack(player);
 			if (!backpack.isEmpty()) {
 				matrices.push();
 				try {

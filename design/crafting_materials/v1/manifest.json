@@ -1,0 +1,74 @@
+[
+  {
+    "id": "mechanician_scrap",
+    "texture": "mechaniciancombat:item/mechanician_scrap",
+    "model": "mechaniciancombat:item/mechanician_scrap",
+    "size": [
+      16,
+      16
+    ]
+  },
+  {
+    "id": "precision_gear_set",
+    "texture": "mechaniciancombat:item/precision_gear_set",
+    "model": "mechaniciancombat:item/precision_gear_set",
+    "size": [
+      16,
+      16
+    ]
+  },
+  {
+    "id": "induction_coil",
+    "texture": "mechaniciancombat:item/induction_coil",
+    "model": "mechaniciancombat:item/induction_coil",
+    "size": [
+      16,
+      16
+    ]
+  },
+  {
+    "id": "fire_control_chip",
+    "texture": "mechaniciancombat:item/fire_control_chip",
+    "model": "mechaniciancombat:item/fire_control_chip",
+    "size": [
+      16,
+      16
+    ]
+  },
+  {
+    "id": "rose_alloy_plate",
+    "texture": "mechaniciancombat:item/rose_alloy_plate",
+    "model": "mechaniciancombat:item/rose_alloy_plate",
+    "size": [
+      16,
+      16
+    ]
+  },
+  {
+    "id": "ironfounder_rivet",
+    "texture": "mechaniciancombat:item/ironfounder_rivet",
+    "model": "mechaniciancombat:item/ironfounder_rivet",
+    "size": [
+      16,
+      16
+    ]
+  },
+  {
+    "id": "arcane_propellant",
+    "texture": "mechaniciancombat:item/arcane_propellant",
+    "model": "mechaniciancombat:item/arcane_propellant",
+    "size": [
+      16,
+      16
+    ]
+  },
+  {
+    "id": "sculk_resonator",
+    "texture": "mechaniciancombat:item/sculk_resonator",
+    "model": "mechaniciancombat:item/sculk_resonator",
+    "size": [
+      16,
+      16
+    ]
+  }
+]

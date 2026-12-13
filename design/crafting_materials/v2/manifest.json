@@ -1,0 +1,98 @@
+[
+  {
+    "id": "mechanician_scrap",
+    "version": 2,
+    "texture": "mechaniciancombat:item/mechanician_scrap",
+    "model": "mechaniciancombat:item/mechanician_scrap",
+    "size": [
+      16,
+      16
+    ],
+    "visible_colors": 12,
+    "style_reference": "D:/Download/USER/work/AModel/A1\u8d34\u56fe2699"
+  },
+  {
+    "id": "precision_gear_set",
+    "version": 2,
+    "texture": "mechaniciancombat:item/precision_gear_set",
+    "model": "mechaniciancombat:item/precision_gear_set",
+    "size": [
+      16,
+      16
+    ],
+    "visible_colors": 15,
+    "style_reference": "D:/Download/USER/work/AModel/A1\u8d34\u56fe2699"
+  },
+  {
+    "id": "induction_coil",
+    "version": 2,
+    "texture": "mechaniciancombat:item/induction_coil",
+    "model": "mechaniciancombat:item/induction_coil",
+    "size": [
+      16,
+      16
+    ],
+    "visible_colors": 13,
+    "style_reference": "D:/Download/USER/work/AModel/A1\u8d34\u56fe2699"
+  },
+  {
+    "id": "fire_control_chip",
+    "version": 2,
+    "texture": "mechaniciancombat:item/fire_control_chip",
+    "model": "mechaniciancombat:item/fire_control_chip",
+    "size": [
+      16,
+      16
+    ],
+    "visible_colors": 15,
+    "style_reference": "D:/Download/USER/work/AModel/A1\u8d34\u56fe2699"
+  },
+  {
+    "id": "rose_alloy_plate",
+    "version": 2,
+    "texture": "mechaniciancombat:item/rose_alloy_plate",
+    "model": "mechaniciancombat:item/rose_alloy_plate",
+    "size": [
+      16,
+      16
+    ],
+    "visible_colors": 12,
+    "style_reference": "D:/Download/USER/work/AModel/A1\u8d34\u56fe2699"
+  },
+  {
+    "id": "ironfounder_rivet",
+    "version": 2,
+    "texture": "mechaniciancombat:item/ironfounder_rivet",
+    "model": "mechaniciancombat:item/ironfounder_rivet",
+    "size": [
+      16,
+      16
+    ],
+    "visible_colors": 12,
+    "style_reference": "D:/Download/USER/work/AModel/A1\u8d34\u56fe2699"
+  },
+  {
+    "id": "arcane_propellant",
+    "version": 2,
+    "texture": "mechaniciancombat:item/arcane_propellant",
+    "model": "mechaniciancombat:item/arcane_propellant",
+    "size": [
+      16,
+      16
+    ],
+    "visible_colors": 15,
+    "style_reference": "D:/Download/USER/work/AModel/A1\u8d34\u56fe2699"
+  },
+  {
+    "id": "sculk_resonator",
+    "version": 2,
+    "texture": "mechaniciancombat:item/sculk_resonator",
+    "model": "mechaniciancombat:item/sculk_resonator",
+    "size": [
+      16,
+      16
+    ],
+    "visible_colors": 12,
+    "style_reference": "D:/Download/USER/work/AModel/A1\u8d34\u56fe2699"
+  }
+]

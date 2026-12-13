@@ -45,9 +45,8 @@ public final class ArmorAbilities {
 		if (player == null) {
 			return false;
 		}
-		ItemStack boots = ArmorUpgradeData.equippedPartContainer(
+		return ArmorUpgradeData.hasSuitPart(
 				player, ArmorPartItem.Kind.F1);
-		return ArmorUpgradeData.hasPart(boots, ArmorPartItem.Kind.F1);
 	}
 
 	public static boolean isBootSlowFallActive(ServerPlayerEntity player) {
@@ -214,7 +213,7 @@ public final class ArmorAbilities {
 			return true;
 		}
 		ItemStack chest = ArmorUpgradeData.equippedChestplate(player);
-		if (!ArmorUpgradeData.hasPart(chest, ArmorPartItem.Kind.C2)) {
+		if (!ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C2)) {
 			return true;
 		}
 		long now = player.getWorld().getTime();
@@ -264,7 +263,7 @@ public final class ArmorAbilities {
 			return true;
 		}
 		ItemStack chest = ArmorUpgradeData.equippedChestplate(player);
-		if (!ArmorUpgradeData.hasPart(chest, ArmorPartItem.Kind.C1)) {
+		if (!ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C1)) {
 			return true;
 		}
 		long now = player.getWorld().getTime();
@@ -303,7 +302,7 @@ public final class ArmorAbilities {
 			return;
 		}
 		ItemStack chest = ArmorUpgradeData.equippedChestplate(player);
-		if (!ArmorUpgradeData.hasPart(chest, ArmorPartItem.Kind.C2)) {
+		if (!ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C2)) {
 			return;
 		}
 		int charges = ArmorUpgradeData.shieldCharges(chest);
@@ -333,7 +332,7 @@ public final class ArmorAbilities {
 
 	private static boolean tickShieldRecovery(ServerPlayerEntity player) {
 		ItemStack chest = ArmorUpgradeData.equippedChestplate(player);
-		if (!ArmorUpgradeData.hasPart(chest, ArmorPartItem.Kind.C2)) {
+		if (!ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C2)) {
 			return false;
 		}
 		int charges = ArmorUpgradeData.shieldCharges(chest);
@@ -386,9 +385,9 @@ public final class ArmorAbilities {
 		ItemStack chest = ArmorUpgradeData.equippedChestplate(player);
 		long now = player.getWorld().getTime();
 		ServerPlayNetworking.send(player, new com.tk.gun.net.ArmorAbilityPayload(
-				ArmorUpgradeData.hasPart(chest, ArmorPartItem.Kind.C2),
-				ArmorUpgradeData.hasPart(chest, ArmorPartItem.Kind.C1),
-				ArmorUpgradeData.hasPart(chest, ArmorPartItem.Kind.C3),
+				ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C2),
+				ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C1),
+				ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C3),
 				isBootSlowFallActive(player),
 				ArmorUpgradeData.shieldCharges(chest),
 				ArmorUpgradeData.shieldRechargeKills(chest),
@@ -409,7 +408,7 @@ public final class ArmorAbilities {
 		ArmorUpgradeData.setShieldRechargeAt(chest, 0L);
 		ArmorUpgradeData.setShieldRechargeKills(chest, 0);
 		ArmorUpgradeData.setShieldRechargeWindowUntil(chest, 0L);
-		if (ArmorUpgradeData.hasPart(chest, ArmorPartItem.Kind.C2)) {
+		if (ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C2)) {
 			ArmorUpgradeData.setShieldCharges(
 					chest, ArmorUpgradeData.MAX_SHIELD_CHARGES);
 		}
