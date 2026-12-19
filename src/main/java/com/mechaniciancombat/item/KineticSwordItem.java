@@ -1,5 +1,6 @@
 package com.mechaniciancombat.item;
 
+import com.mechaniciancombat.TkGun;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResultHolder;
 import net.minecraft.world.entity.player.Player;
@@ -20,7 +21,7 @@ import net.minecraft.world.level.Level;
  */
 public final class KineticSwordItem extends BowgunItem {
 	public KineticSwordItem(Properties properties) {
-		super(properties);
+		super(TkGun.id("kinetic_sword"), properties);
 	}
 
 	@Override

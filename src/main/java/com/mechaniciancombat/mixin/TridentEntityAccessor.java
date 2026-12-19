@@ -11,22 +11,22 @@ import org.spongepowered.asm.mixin.gen.Accessor;
 @Mixin(ThrownTrident.class)
 public interface TridentEntityAccessor {
 	@Accessor("tridentItem")
-	ItemStack tkgun$getTridentItem();
+	ItemStack mechaniciancombat$getTridentItem();
 
 	@Mutable
 	@Accessor("tridentItem")
-	void tkgun$setTridentItem(ItemStack stack);
+	void mechaniciancombat$setTridentItem(ItemStack stack);
 
 	@Accessor("ID_LOYALTY")
-	static EntityDataAccessor<Byte> tkgun$getLoyaltyData() {
+	static EntityDataAccessor<Byte> mechaniciancombat$getLoyaltyData() {
 		throw new AssertionError();
 	}
 
 	@Accessor("ID_FOIL")
-	static EntityDataAccessor<Boolean> tkgun$getEnchantedData() {
+	static EntityDataAccessor<Boolean> mechaniciancombat$getEnchantedData() {
 		throw new AssertionError();
 	}
 
 	@Accessor("dealtDamage")
-	void tkgun$setDealtDamage(boolean value);
+	void mechaniciancombat$setDealtDamage(boolean value);
 }

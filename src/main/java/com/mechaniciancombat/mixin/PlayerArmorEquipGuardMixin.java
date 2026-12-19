@@ -1,6 +1,7 @@
 package com.mechaniciancombat.mixin;
 
 import com.mechaniciancombat.ArmorEquipmentTransaction;
+import com.mechaniciancombat.item.ArmorUpgradeData;
 import com.mechaniciancombat.item.MechanicianArmorItem;
 import com.mechaniciancombat.item.MechanicianUndersuitItem;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -11,18 +12,32 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Only the dressing station may move Mechanician armor between slots. */
 @Mixin(Player.class)
 public abstract class PlayerArmorEquipGuardMixin {
 	@Inject(method = "setItemSlot", at = @At("HEAD"), cancellable = true)
-	private void tkgun$guardPlayerArmorEquip(EquipmentSlot slot,
+	private void mechaniciancombat$guardPlayerArmorEquip(EquipmentSlot slot,
 			ItemStack stack, CallbackInfo ci) {
 		Player player = (Player) (Object) this;
-		if (!isArmorSlot(slot)
-				|| ArmorEquipmentTransaction.authorized(player)
-				|| !isMechanicianEquipment(stack)
-						&& !isMechanicianEquipment(
-								player.getItemBySlot(slot))) {
+		// Client equipment packets must always be accepted. The transaction is
+		// server-owned, so evaluating it on the client would reject remote
+		// players' synchronized armor.
+		if (player.level().isClientSide()) {
+			return;
+		}
+		if (!isArmorSlot(slot)) {
+			return;
+		}
+		if (ArmorEquipmentTransaction.authorized(player)) {
+			// Re-equipping always starts from the authored closed helmet pose.
+			if (slot == EquipmentSlot.CHEST
+					&& ArmorUpgradeData.isChestplate(stack)) {
+				ArmorUpgradeData.setHelmetClosed(stack);
+			}
+			return;
+		}
+		if (!isMechanicianEquipment(stack)
+				&& !isMechanicianEquipment(
+						player.getItemBySlot(slot))) {
 			return;
 		}
 		ci.cancel();

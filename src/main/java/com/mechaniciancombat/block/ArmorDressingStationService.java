@@ -4,30 +4,31 @@ import com.mechaniciancombat.ArmorEquipmentTransaction;
 import com.mechaniciancombat.ArmorHelmetController;
 import com.mechaniciancombat.item.ArmorPartItem;
 import com.mechaniciancombat.item.ArmorUpgradeData;
+import com.mechaniciancombat.item.BackpackPlatform;
 import com.mechaniciancombat.item.MechanicianArmorItem;
 import com.mechaniciancombat.item.MechanicianArmorPiece;
 import com.mechaniciancombat.item.MechanicianUndersuitItem;
-import com.mechaniciancombat.net.ArmorDressingMountPayload;
 import com.mechaniciancombat.net.ArmorDressingStatePayload;
 import com.mechaniciancombat.net.ModNetwork;
-import net.minecraft.core.BlockPos;
-import net.minecraft.network.chat.Component;
-import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundEvent;
-import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.vehicle.Minecart;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.entity.RelativeMovement;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
-import top.theillusivec4.curios.api.CuriosApi;
-import top.theillusivec4.curios.api.type.capability.ICuriosItemHandler;
-import top.theillusivec4.curios.api.type.inventory.ICurioStacksHandler;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -38,7 +39,6 @@ public final class ArmorDressingStationService {
 	/** 2.5 s authored clip plus a 3-tick hold on its final pose. */
 	public static final int DRESSING_TICKS = 53;
 	private static final int ACTIVE_ENTRY_TICKS = 23;
-	private static final int HELMET_CLOSE_TICKS = 25;
 	private static final String DRESSING_ANIMATION = "盔甲着装";
 	private static final String ACTIVE_DRESSING_ANIMATION = "盔甲着装2";
 	private static final String ACTIVE_ENTRY_ANIMATION = "盔甲着装3";
@@ -46,48 +46,49 @@ public final class ArmorDressingStationService {
 			"mechaniciancombat_armor_station_seat";
 	private static final Map<UUID, Session> SESSIONS = new HashMap<>();
 	private static final Map<UUID, MountedSession> MOUNTED = new HashMap<>();
-	private static final Set<UUID> HELMET_CLOSES_SENT = new HashSet<>();
+	private static final Map<UUID, Integer> DRESSING_SOUND_MASKS =
+			new HashMap<>();
 	private static final int MOUNT_SETTLE_TICKS = 2;
 	private static final int[] DRESSING_SOUND_TICKS =
 			{0, 4, 8, 20, 21, 28, 40};
-	private static final SoundEvent[] DRESSING_SOUNDS = {
-			sound(com.mechaniciancombat.TkGun.SND_HELMET_STEAM_HISS),
-			sound(com.mechaniciancombat.TkGun.SND_RELOAD2),
-			sound(com.mechaniciancombat.TkGun.SND_HUNTER_MECH4),
-			sound(com.mechaniciancombat.TkGun.SND_ARMOR_DRESSING_BOLT),
-			sound(com.mechaniciancombat.TkGun.SND_IMPACT),
-			sound(com.mechaniciancombat.TkGun.SND_ARMOR_DRESSING_CHARGE),
-			sound(com.mechaniciancombat.TkGun.SND_ARMOR_DRESSING_BOLT)
+	private static final ResourceLocation[] DRESSING_SOUNDS = {
+			com.mechaniciancombat.TkGun.SND_HELMET_STEAM_HISS,
+			com.mechaniciancombat.TkGun.SND_RELOAD2,
+			com.mechaniciancombat.TkGun.SND_HUNTER_MECH4,
+			com.mechaniciancombat.TkGun.SND_ARMOR_DRESSING_BOLT,
+			com.mechaniciancombat.TkGun.SND_IMPACT,
+			com.mechaniciancombat.TkGun.SND_ARMOR_DRESSING_CHARGE,
+			com.mechaniciancombat.TkGun.SND_ARMOR_DRESSING_BOLT
 	};
 	private static final int[] ACTIVE_ENTRY_SOUND_TICKS = {0, 4, 8};
-	private static final SoundEvent[] ACTIVE_ENTRY_SOUNDS = {
-			sound(com.mechaniciancombat.TkGun.SND_HELMET_STEAM_HISS),
-			sound(com.mechaniciancombat.TkGun.SND_RELOAD2),
-			sound(com.mechaniciancombat.TkGun.SND_HUNTER_MECH4)
+	private static final ResourceLocation[] ACTIVE_ENTRY_SOUNDS = {
+			com.mechaniciancombat.TkGun.SND_HELMET_STEAM_HISS,
+			com.mechaniciancombat.TkGun.SND_RELOAD2,
+			com.mechaniciancombat.TkGun.SND_HUNTER_MECH4
 	};
-	private static final Map<UUID, Integer> SOUND_MASKS = new HashMap<>();
 
-	private record Session(ServerLevel level, BlockPos stationPos,
+	private record Session(ServerLevel world, BlockPos stationPos,
 			Vec3 returnPosition, float returnYaw, float returnPitch,
 			Vec3 stationPosition, float stationYaw, long endTick,
-			long helmetCloseTick, boolean activeRefresh,
-			boolean alreadyArmored) {
+			boolean activeRefresh, boolean alreadyArmored) {
 	}
 
 	private static final class MountedSession {
-		final ServerLevel level;
+		final ServerLevel world;
 		final BlockPos stationPos;
+		final UUID seatUuid;
 		final Vec3 position;
 		final float yaw;
 		final float returnYaw;
 		final float returnPitch;
 		int settleTicks = MOUNT_SETTLE_TICKS;
 
-		private MountedSession(ServerLevel level, BlockPos stationPos,
-				Vec3 position, float yaw, float returnYaw,
-				float returnPitch) {
-			this.level = level;
+		private MountedSession(ServerLevel world, BlockPos stationPos,
+				UUID seatUuid, Vec3 position, float yaw,
+				float returnYaw, float returnPitch) {
+			this.world = world;
 			this.stationPos = stationPos;
+			this.seatUuid = seatUuid;
 			this.position = position;
 			this.yaw = yaw;
 			this.returnYaw = returnYaw;
@@ -95,31 +96,25 @@ public final class ArmorDressingStationService {
 		}
 	}
 
-	private record CurioSlot(String id, int index) {
-	}
-
 	public static boolean start(ServerPlayer player,
 			ArmorDressingStationBlockEntity station) {
-		ServerLevel level = player.serverLevel();
+		ServerLevel world = player.serverLevel();
 		if (SESSIONS.containsKey(player.getUUID())
-				|| isRunning(level, station.getBlockPos())) {
+				|| isRunning(world, station.getBlockPos())) {
 			return false;
 		}
-		if (!hasCompleteInventorySet(player)) {
-			com.mechaniciancombat.TkGun.LOGGER.info(
-					"[tkgun] 着装台启动失败：背包缺整套护甲/底衣 player={}",
-					player.getName().getString());
+		if (!hasCompleteAvailableSet(player)) {
+			if (hasBackpackForModification(player)) {
+				return mountForBackpackOnly(player, station);
+			}
 			player.displayClientMessage(Component.translatable(
-					"message.tkgun.requires_armor_inventory"), true);
+					"message.mechaniciancombat.requires_armor_inventory"), true);
 			return false;
 		}
 		if (!MechanicianUndersuitItem.isEquipped(player)
-				&& findSlot(player, MechanicianUndersuitItem.class) < 0) {
-			com.mechaniciancombat.TkGun.LOGGER.info(
-					"[tkgun] 着装台启动失败：无底衣 player={}",
-					player.getName().getString());
+				&& !canEquipUndersuit(player)) {
 			player.displayClientMessage(Component.translatable(
-					"message.tkgun.requires_undersuit_slot"), true);
+					"message.mechaniciancombat.requires_undersuit_slot"), true);
 			return false;
 		}
 		Vec3 returnPosition = player.position();
@@ -131,41 +126,56 @@ public final class ArmorDressingStationService {
 				station.getBlockPos().getX() + 0.5D,
 				station.getBlockPos().getY() + 0.125D,
 				station.getBlockPos().getZ() + 0.5D);
-		long startTick = level.getGameTime();
+		long startTick = world.getGameTime();
 		long endTick = startTick + DRESSING_TICKS;
-		beginContainment(player, level, destination, stationYaw);
-		Session session = new Session(level, station.getBlockPos(),
-				returnPosition, returnYaw, returnPitch, destination,
-				stationYaw, endTick, startTick + HELMET_CLOSE_TICKS,
-				false, false);
+		player.teleportTo(world, destination.x, destination.y, destination.z,
+				java.util.Set.<RelativeMovement>of(), stationYaw,
+				player.getXRot());
+		player.setSprinting(false);
+		player.setDeltaMovement(0.0D, 0.0D, 0.0D);
+		player.hurtMarked = true;
+		player.setNoGravity(true);
+		player.noPhysics = true;
+		UUID seatUuid = createAndMountSeat(player, world, destination,
+				stationYaw);
+		if (seatUuid == null) {
+			abortStart(player, world, returnPosition, returnYaw,
+					returnPitch);
+			return false;
+		}
+		Session session = new Session(world, station.getBlockPos(),
+				returnPosition, returnYaw, returnPitch,
+				destination, stationYaw, endTick, false, false);
 		SESSIONS.put(player.getUUID(), session);
-		beginSounds(player.getUUID(), session, false);
+		beginDressingSounds(player.getUUID(), session, false);
 		ArmorHelmetController.syncForDressingStation(player);
 		station.beginDressing(player.getUUID(), startTick, endTick,
-				null, DRESSING_ANIMATION);
-		broadcast(station.getBlockPos(), player.getId(), true, level);
+				seatUuid, DRESSING_ANIMATION);
+		// Establish the client mirror first so the block renderer can resolve
+		// the player's skin on its very first dressing frame.
+		broadcast(station.getBlockPos(), player.getId(), true, world);
 		return true;
-	}
-
-	public static boolean startArmoredEntry(ServerPlayer player,
-			ArmorDressingStationBlockEntity station) {
-		return startActiveEntry(player, station, ACTIVE_ENTRY_ANIMATION,
-				ACTIVE_ENTRY_TICKS, false, true);
 	}
 
 	private static boolean startActiveDressing(ServerPlayer player,
 			ArmorDressingStationBlockEntity station) {
-		return startActiveEntry(player, station, ACTIVE_DRESSING_ANIMATION,
-				DRESSING_TICKS, true, false);
+		return startActiveEntry(player, station,
+				ACTIVE_DRESSING_ANIMATION, DRESSING_TICKS, true, false);
+	}
+
+	public static boolean startArmoredEntry(ServerPlayer player,
+			ArmorDressingStationBlockEntity station) {
+		return startActiveEntry(player, station,
+				ACTIVE_ENTRY_ANIMATION, ACTIVE_ENTRY_TICKS, false, true);
 	}
 
 	private static boolean startActiveEntry(ServerPlayer player,
 			ArmorDressingStationBlockEntity station, String animationName,
 			int durationTicks, boolean activeRefresh,
 			boolean alreadyArmored) {
-		ServerLevel level = player.serverLevel();
+		ServerLevel world = player.serverLevel();
 		if (SESSIONS.containsKey(player.getUUID())
-				|| isRunning(level, station.getBlockPos())) {
+				|| isRunning(world, station.getBlockPos())) {
 			return false;
 		}
 		Vec3 returnPosition = player.position();
@@ -177,25 +187,47 @@ public final class ArmorDressingStationService {
 				station.getBlockPos().getX() + 0.5D,
 				station.getBlockPos().getY() + 0.125D,
 				station.getBlockPos().getZ() + 0.5D);
-		long startTick = level.getGameTime();
+		long startTick = world.getGameTime();
 		long endTick = startTick + durationTicks;
-		beginContainment(player, level, destination, stationYaw);
-		Session session = new Session(level, station.getBlockPos(),
-				returnPosition, returnYaw, returnPitch, destination,
-				stationYaw, endTick,
-				alreadyArmored ? 0L : startTick + HELMET_CLOSE_TICKS,
+		player.teleportTo(world, destination.x, destination.y, destination.z,
+				java.util.Set.<RelativeMovement>of(), stationYaw,
+				player.getXRot());
+		player.setSprinting(false);
+		player.setDeltaMovement(0.0D, 0.0D, 0.0D);
+		player.hurtMarked = true;
+		player.setNoGravity(true);
+		player.noPhysics = true;
+		UUID seatUuid = createAndMountSeat(player, world, destination,
+				stationYaw);
+		if (seatUuid == null) {
+			abortStart(player, world, returnPosition, returnYaw,
+					returnPitch);
+			return false;
+		}
+		Session session = new Session(world, station.getBlockPos(),
+				returnPosition, returnYaw, returnPitch,
+				destination, stationYaw, endTick,
 				activeRefresh, alreadyArmored);
 		SESSIONS.put(player.getUUID(), session);
-		beginSounds(player.getUUID(), session, alreadyArmored);
+		beginDressingSounds(player.getUUID(), session, alreadyArmored);
 		ArmorHelmetController.syncForDressingStation(player);
 		station.beginDressing(player.getUUID(), startTick, endTick,
-				null, animationName);
-		broadcast(station.getBlockPos(), player.getId(), true, level);
+				seatUuid, animationName);
+		// Establish the client mirror first so the block renderer can resolve
+		// the player's skin on its very first dressing frame.
+		broadcast(station.getBlockPos(), player.getId(), true, world);
 		return true;
 	}
 
 	public static void tick(MinecraftServer server) {
-		for (Map.Entry<UUID, Session> entry : List.copyOf(SESSIONS.entrySet())) {
+		if (SESSIONS.isEmpty()) {
+			tickMounted();
+			return;
+		}
+		Iterator<Map.Entry<UUID, Session>> iterator =
+				List.copyOf(SESSIONS.entrySet()).iterator();
+		while (iterator.hasNext()) {
+			Map.Entry<UUID, Session> entry = iterator.next();
 			UUID playerId = entry.getKey();
 			Session session = entry.getValue();
 			ServerPlayer player = server.getPlayerList().getPlayer(playerId);
@@ -204,48 +236,43 @@ public final class ArmorDressingStationService {
 				removeSession(playerId);
 				continue;
 			}
-			player.setDeltaMovement(Vec3.ZERO);
+			player.setDeltaMovement(0.0D, 0.0D, 0.0D);
 			player.hurtMarked = true;
 			player.fallDistance = 0.0F;
-			tickSounds(playerId, session);
-			if (session.helmetCloseTick > 0L
-					&& session.level.getGameTime() >= session.helmetCloseTick
-					&& HELMET_CLOSES_SENT.add(playerId)) {
-				ArmorHelmetController.closeForDressingStation(player);
-			}
-			if (session.level.getGameTime() < session.endTick) {
+			tickDressingSounds(playerId, session);
+			if (session.world.getGameTime() < session.endTick) {
 				continue;
 			}
 			boolean equipped = session.alreadyArmored
-					|| (session.activeRefresh ? equipAvailableParts(player)
+					|| (session.activeRefresh
+							? equipAvailableParts(player)
 							: equipCompleteSet(player));
-			com.mechaniciancombat.TkGun.LOGGER.info(
-					"[tkgun] 着装结束 player={} equipped={} fullSet={}",
-					player.getName().getString(), equipped,
-					MechanicianUndersuitItem.isWearingFullSet(player));
-			ArmorHelmetController.openForDressingStation(player);
-			ArmorHelmetController.syncForDressingStation(player);
-			ArmorDressingStationBlockEntity station = station(
-					session.level, session.stationPos);
+			// The station clip has already completed the helmet shut. Persist
+			// that final state onto the real chestplate once it is equipped.
+			com.mechaniciancombat.ArmorHelmetController
+					.finishClosedForDressingStation(player);
+			ArmorDressingStationBlockEntity station =
+					station(session.world, session.stationPos);
 			if (station == null) {
 				restorePlayer(player, session);
+				broadcastMount(session.stationPos, player.getId(), false,
+						session.world);
 				removeSession(playerId);
 				continue;
 			}
-			if (equipped) {
-				boolean mounted = mountPlayer(player, session, station);
-				com.mechaniciancombat.TkGun.LOGGER.info(
-						"[tkgun] 着装台骑乘 player={} mounted={} phase={}",
-						player.getName().getString(), mounted,
-						station.phase());
-			} else {
-				restorePlayer(player, session);
-				station.cancelDressing();
-				broadcastMount(station.getBlockPos(), player.getId(), false,
-						session.level);
+			if (station != null) {
+				if (equipped) {
+					mountPlayer(player, session, station);
+					com.mechaniciancombat.ArmorAbilities.sendSnapshot(player);
+				} else {
+					restorePlayer(player, session);
+					station.cancelDressing();
+					broadcastMount(station.getBlockPos(), player.getId(), false,
+							session.world);
+				}
+				broadcast(station.getBlockPos(), player.getId(), false,
+						session.world);
 			}
-			broadcast(station.getBlockPos(), player.getId(), false,
-					session.level);
 			removeSession(playerId);
 		}
 		tickMounted();
@@ -258,38 +285,38 @@ public final class ArmorDressingStationService {
 			return;
 		}
 		restorePlayer(player, session);
-		ArmorDressingStationBlockEntity station = station(session.level,
-				session.stationPos);
+		ArmorDressingStationBlockEntity station =
+				station(session.world, session.stationPos);
 		if (station != null) {
 			station.cancelDressing();
-			broadcast(station.getBlockPos(), player.getId(), false,
-					session.level);
+			broadcast(station.getBlockPos(), player.getId(), false, session.world);
 			broadcastMount(station.getBlockPos(), player.getId(), false,
-					session.level);
+					session.world);
 		}
 	}
 
-	public static void cancelAt(ServerLevel level, BlockPos pos) {
-		dismountAt(level, pos);
-		for (Map.Entry<UUID, Session> entry : List.copyOf(SESSIONS.entrySet())) {
+	public static void cancelAt(ServerLevel world, BlockPos pos) {
+		dismountAt(world, pos);
+		for (Map.Entry<UUID, Session> entry :
+				List.copyOf(SESSIONS.entrySet())) {
 			Session session = entry.getValue();
-			if (session.level != level || !session.stationPos.equals(pos)) {
+			if (session.world != world || !session.stationPos.equals(pos)) {
 				continue;
 			}
 			removeSession(entry.getKey());
-			ServerPlayer player = level.getServer().getPlayerList()
-					.getPlayer(entry.getKey());
+			ServerPlayer player = world.getServer()
+					.getPlayerList().getPlayer(entry.getKey());
 			if (player != null) {
 				restorePlayer(player, session);
-				broadcast(pos, player.getId(), false, level);
-				broadcastMount(pos, player.getId(), false, level);
+				broadcast(pos, player.getId(), false, world);
+				broadcastMount(pos, player.getId(), false, world);
 			}
 		}
 	}
 
-	public static boolean isRunning(ServerLevel level, BlockPos pos) {
+	public static boolean isRunning(ServerLevel world, BlockPos pos) {
 		for (Session session : SESSIONS.values()) {
-			if (session.level == level && session.stationPos.equals(pos)) {
+			if (session.world == world && session.stationPos.equals(pos)) {
 				return true;
 			}
 		}
@@ -301,27 +328,35 @@ public final class ArmorDressingStationService {
 		if (mounted == null) {
 			return;
 		}
-		player.teleportTo(mounted.level, mounted.position.x,
-				mounted.position.y, mounted.position.z, mounted.yaw,
+		if (player.getVehicle() != null) {
+			player.stopRiding();
+		}
+		if (mounted.world.getEntity(mounted.seatUuid)
+				instanceof Minecart seat) {
+			seat.discard();
+		}
+		player.teleportTo(mounted.world, mounted.position.x,
+				mounted.position.y, mounted.position.z,
+				java.util.Set.<RelativeMovement>of(), mounted.yaw,
 				mounted.returnPitch);
 		player.setNoGravity(false);
 		player.noPhysics = false;
 		player.setYRot(mounted.yaw);
 		player.setYHeadRot(mounted.yaw);
-		player.yBodyRot = mounted.yaw;
+		player.setYBodyRot(mounted.yaw);
 		player.setXRot(mounted.returnPitch);
 		player.yRotO = mounted.yaw;
 		player.yHeadRotO = mounted.yaw;
 		player.yBodyRotO = mounted.yaw;
 		player.xRotO = mounted.returnPitch;
-		ArmorDressingStationBlockEntity station = station(mounted.level,
-				mounted.stationPos);
+		ArmorDressingStationBlockEntity station =
+				station(mounted.world, mounted.stationPos);
 		if (station != null) {
 			station.clearSeat();
 			station.clearBackpackBinding();
 		}
 		broadcastMount(mounted.stationPos, player.getId(), false,
-				mounted.level);
+				mounted.world);
 	}
 
 	public static boolean isMounted(ServerPlayer player) {
@@ -329,23 +364,42 @@ public final class ArmorDressingStationService {
 		if (mounted == null) {
 			return false;
 		}
-		if (player.isAlive() && player.distanceToSqr(
-				mounted.position.x, mounted.position.y,
-				mounted.position.z) <= 4.0D) {
+		if (player.getVehicle() instanceof Minecart seat
+				&& seat.getUUID().equals(mounted.seatUuid)) {
 			return true;
 		}
 		cleanupMountedEntry(player.getUUID(), mounted, player, true);
 		return false;
 	}
 
-	public static boolean isTrackedSeat(ServerLevel level, UUID seatUuid) {
+	public static void clearServerState() {
+		SESSIONS.clear();
+		MOUNTED.clear();
+		DRESSING_SOUND_MASKS.clear();
+	}
+
+	/** Station position used by workstation-local controls such as backpack visibility. */
+	public static BlockPos mountedStationPos(ServerPlayer player) {
+		if (!isMounted(player)) {
+			return null;
+		}
+		MountedSession mounted = MOUNTED.get(player.getUUID());
+		return mounted == null ? null : mounted.stationPos;
+	}
+
+	public static boolean isTrackedSeat(ServerLevel world, UUID seatUuid) {
+		for (MountedSession mounted : MOUNTED.values()) {
+			if (mounted.world == world && mounted.seatUuid.equals(seatUuid)) {
+				return true;
+			}
+		}
 		return false;
 	}
 
 	public static boolean mountExisting(ServerPlayer player,
 			ArmorDressingStationBlockEntity station) {
-		if (isMounted(player)
-				|| isRunning(player.serverLevel(), station.getBlockPos())) {
+		if (isMounted(player) || isRunning(player.serverLevel(),
+				station.getBlockPos())) {
 			return false;
 		}
 		if (MechanicianUndersuitItem.isWearingFullSet(player)) {
@@ -357,14 +411,43 @@ public final class ArmorDressingStationService {
 					station.getBlockPos().getX() + 0.5D,
 					station.getBlockPos().getY() + 0.125D,
 					station.getBlockPos().getZ() + 0.5D);
-			beginContainment(player, player.serverLevel(), position, yaw);
+			player.teleportTo(player.serverLevel(), position.x,
+					position.y, position.z,
+					java.util.Set.<RelativeMovement>of(), yaw, 0.0F);
 			return mountAt(player, player.serverLevel(),
 					station.getBlockPos(), station, position, yaw,
 					returnYaw, returnPitch);
-		} else if (hasAnyInventoryArmorPart(player)) {
+		} else if (hasCompleteAvailableSet(player)) {
 			return startActiveDressing(player, station);
+		} else if (hasBackpackForModification(player)) {
+			return mountForBackpackOnly(player, station);
 		}
+		player.displayClientMessage(Component.translatable(
+				"message.mechaniciancombat.requires_armor_inventory"), true);
 		return false;
+	}
+
+	private static boolean hasBackpackForModification(
+			ServerPlayer player) {
+		return BackpackPlatform.isUnlocked(player);
+	}
+
+	private static boolean mountForBackpackOnly(ServerPlayer player,
+			ArmorDressingStationBlockEntity station) {
+		float returnYaw = player.getYRot();
+		float returnPitch = player.getXRot();
+		float yaw = ArmorDressingStationBlock.displayYaw(
+				station.getBlockState());
+		Vec3 position = new Vec3(
+				station.getBlockPos().getX() + 0.5D,
+				station.getBlockPos().getY() + 0.125D,
+				station.getBlockPos().getZ() + 0.5D);
+		player.teleportTo(player.serverLevel(), position.x,
+				position.y, position.z,
+				java.util.Set.<RelativeMovement>of(), yaw, 0.0F);
+		return mountAt(player, player.serverLevel(),
+				station.getBlockPos(), station, position, yaw,
+				returnYaw, returnPitch);
 	}
 
 	public static boolean unequipAtStation(ServerPlayer player,
@@ -376,25 +459,15 @@ public final class ArmorDressingStationService {
 		if (mounted == null || !mounted.stationPos.equals(stationPos)) {
 			return false;
 		}
-		ArmorDressingStationBlockEntity station = station(
-				player.serverLevel(), stationPos);
+		ArmorDressingStationBlockEntity station =
+				station(player.serverLevel(), stationPos);
 		if (station == null || station.phase()
 				!= ArmorDressingStationBlockEntity.Phase.ACTIVE) {
 			return false;
 		}
-		for (ArmorPartItem.Kind kind : ArmorPartItem.Kind.values()) {
-			EquipmentSlot slot = kind.equipmentSlot();
-			ItemStack armor = player.getItemBySlot(slot);
-			if (!(armor.getItem() instanceof MechanicianArmorItem item)
-					|| !containsKind(item.piece(), kind)) {
-				continue;
-			}
-			ItemStack stored = ArmorUpgradeData.storedPart(armor, kind);
-			if (!stored.isEmpty()) {
-				returnStack(player, stored.copyWithCount(1));
-			}
-			ArmorUpgradeData.setStoredPart(armor, kind, ItemStack.EMPTY);
-		}
+		// Installed modules are part of the undersuit loadout. Removing the
+		// physical suit must not silently dismantle them; only an explicit
+		// equipment-tree node click may uninstall and return a module.
 		for (EquipmentSlot slot : new EquipmentSlot[] {
 				EquipmentSlot.CHEST, EquipmentSlot.LEGS,
 				EquipmentSlot.FEET}) {
@@ -416,36 +489,37 @@ public final class ArmorDressingStationService {
 			}
 			returnStack(player, removed);
 		}
-		ItemStack undersuit = removeUndersuit(player);
-		if (!undersuit.isEmpty()) {
-			ArmorUpgradeData.setStationLocked(undersuit, false);
-			returnStack(player, undersuit);
+		ArmorEquipmentTransaction.begin(player);
+		ItemStack undersuit = player.getItemBySlot(EquipmentSlot.HEAD);
+		if (undersuit.getItem() instanceof MechanicianUndersuitItem) {
+			ItemStack removed = undersuit.copy();
+			ArmorUpgradeData.setStationLocked(removed, false);
+			try {
+				player.setItemSlot(EquipmentSlot.HEAD, ItemStack.EMPTY);
+			} finally {
+				ArmorEquipmentTransaction.end(player);
+			}
+			returnStack(player, removed);
+		} else {
+			ArmorEquipmentTransaction.end(player);
 		}
 		player.closeContainer();
 		player.containerMenu.broadcastChanges();
 		dismount(player);
+		BackpackPlatform.markStateDirty(player);
 		com.mechaniciancombat.ArmorAbilities.sendSnapshot(player);
 		return true;
 	}
 
-	private static boolean containsKind(MechanicianArmorPiece piece,
-			ArmorPartItem.Kind kind) {
-		return switch (kind.group()) {
-			case CHEST -> piece == MechanicianArmorPiece.CHESTPLATE;
-			case LEGS -> piece == MechanicianArmorPiece.LEGGINGS;
-			case FEET -> piece == MechanicianArmorPiece.BOOTS;
-		};
-	}
-
-	private static void dismountAt(ServerLevel level, BlockPos pos) {
+	private static void dismountAt(ServerLevel world, BlockPos pos) {
 		for (Map.Entry<UUID, MountedSession> entry :
 				List.copyOf(MOUNTED.entrySet())) {
 			MountedSession mounted = entry.getValue();
-			if (mounted.level != level || !mounted.stationPos.equals(pos)) {
+			if (mounted.world != world || !mounted.stationPos.equals(pos)) {
 				continue;
 			}
-			ServerPlayer player = level.getServer().getPlayerList()
-					.getPlayer(entry.getKey());
+			ServerPlayer player = world.getServer()
+					.getPlayerList().getPlayer(entry.getKey());
 			if (player != null) {
 				dismount(player);
 			} else {
@@ -458,226 +532,307 @@ public final class ArmorDressingStationService {
 		for (Map.Entry<UUID, MountedSession> entry :
 				List.copyOf(MOUNTED.entrySet())) {
 			MountedSession mounted = entry.getValue();
-			ServerPlayer player = mounted.level.getServer().getPlayerList()
-					.getPlayer(entry.getKey());
-			if (player == null || !player.isAlive()) {
+			ServerPlayer player = mounted.world.getServer()
+					.getPlayerList().getPlayer(entry.getKey());
+			if (player == null
+					|| !(player.getVehicle() instanceof Minecart stand)
+					|| !stand.getUUID().equals(mounted.seatUuid)) {
 				cleanupMountedEntry(entry.getKey(), mounted, player, true);
 			} else {
-				player.setDeltaMovement(Vec3.ZERO);
-				player.hurtMarked = true;
-				player.fallDistance = 0.0F;
-				player.setNoGravity(true);
-				if (player.distanceToSqr(mounted.position.x,
-						mounted.position.y,
-						mounted.position.z) > 0.01D) {
-					player.teleportTo(mounted.level,
-							mounted.position.x, mounted.position.y,
-							mounted.position.z, mounted.yaw,
-							mounted.returnPitch);
+				stand.setDeltaMovement(0.0D, 0.0D, 0.0D);
+				stand.hurtMarked = true;
+				if (mounted.settleTicks > 0
+						&& --mounted.settleTicks == 0) {
+					player.setNoGravity(false);
+					player.noPhysics = false;
 				}
 			}
 		}
 	}
 
 	private static void cleanupMountedEntry(UUID playerUuid,
-			MountedSession mounted, ServerPlayer player, boolean notifyClients) {
+			MountedSession mounted, ServerPlayer player,
+			boolean notifyClients) {
 		MOUNTED.remove(playerUuid);
+		if (player != null && player.getVehicle() != null) {
+			player.stopRiding();
+		}
 		if (player != null) {
 			player.setNoGravity(false);
 			player.noPhysics = false;
 		}
-		ArmorDressingStationBlockEntity station = station(mounted.level,
-				mounted.stationPos);
+		if (mounted.world.getEntity(mounted.seatUuid)
+				instanceof Minecart seat) {
+			seat.discard();
+		}
+		ArmorDressingStationBlockEntity station =
+				station(mounted.world, mounted.stationPos);
 		if (station != null) {
 			station.clearSeat();
 		}
 		if (notifyClients) {
 			broadcastMount(mounted.stationPos,
-					player == null ? -1 : player.getId(), false, mounted.level);
+					player == null ? -1 : player.getId(), false,
+					mounted.world);
 		}
 	}
 
 	private static void finishWithoutPlayer(Session session) {
-		ArmorDressingStationBlockEntity station = station(session.level,
-				session.stationPos);
+		ArmorDressingStationBlockEntity station =
+				station(session.world, session.stationPos);
 		if (station != null) {
 			station.cancelDressing();
-			broadcast(station.getBlockPos(), -1, false, session.level);
-			broadcastMount(station.getBlockPos(), -1, false, session.level);
+			broadcast(station.getBlockPos(), -1, false, session.world);
+			broadcastMount(station.getBlockPos(), -1, false, session.world);
 		}
 	}
 
-	private static void beginSounds(UUID playerId, Session session,
+	private static void beginDressingSounds(UUID playerUuid, Session session,
 			boolean entryOnly) {
-		SOUND_MASKS.put(playerId, 1);
-		int[] ticks = entryOnly ? ACTIVE_ENTRY_SOUND_TICKS
-				: DRESSING_SOUND_TICKS;
-		SoundEvent[] sounds = entryOnly ? ACTIVE_ENTRY_SOUNDS
-				: DRESSING_SOUNDS;
-		playSound(session, sounds[0]);
+		DRESSING_SOUND_MASKS.put(playerUuid, 1);
+		ResourceLocation[] sounds = entryOnly
+				? ACTIVE_ENTRY_SOUNDS : DRESSING_SOUNDS;
+		playDressingSound(session, sounds[0]);
 	}
 
-	private static void tickSounds(UUID playerId, Session session) {
-		Integer stored = SOUND_MASKS.get(playerId);
-		if (stored == null) {
+	private static void tickDressingSounds(UUID playerUuid, Session session) {
+		Integer storedMask = DRESSING_SOUND_MASKS.get(playerUuid);
+		if (storedMask == null) {
 			return;
 		}
 		boolean entryOnly = session.alreadyArmored;
-		int[] ticks = entryOnly ? ACTIVE_ENTRY_SOUND_TICKS
-				: DRESSING_SOUND_TICKS;
-		SoundEvent[] sounds = entryOnly ? ACTIVE_ENTRY_SOUNDS
-				: DRESSING_SOUNDS;
+		int[] ticks = entryOnly
+				? ACTIVE_ENTRY_SOUND_TICKS : DRESSING_SOUND_TICKS;
+		ResourceLocation[] sounds = entryOnly
+				? ACTIVE_ENTRY_SOUNDS : DRESSING_SOUNDS;
 		long startedAt = session.endTick
 				- (entryOnly ? ACTIVE_ENTRY_TICKS : DRESSING_TICKS);
 		int elapsed = (int) Math.max(0L,
-				session.level.getGameTime() - startedAt);
-		int mask = stored;
+				session.world.getGameTime() - startedAt);
+		int mask = storedMask;
 		for (int index = 0; index < ticks.length; index++) {
 			int bit = 1 << index;
 			if (elapsed >= ticks[index] && (mask & bit) == 0) {
 				mask |= bit;
-				playSound(session, sounds[index]);
+				playDressingSound(session, sounds[index]);
 			}
 		}
-		if (mask != stored) {
-			SOUND_MASKS.put(playerId, mask);
+		if (mask != storedMask) {
+			DRESSING_SOUND_MASKS.put(playerUuid, mask);
 		}
 	}
 
-	private static void playSound(Session session, SoundEvent sound) {
+	private static void playDressingSound(Session session, ResourceLocation soundId) {
 		BlockPos pos = session.stationPos;
-		session.level.playSound(null, pos.getX() + 0.5D, pos.getY() + 1.0D,
-				pos.getZ() + 0.5D, sound, SoundSource.BLOCKS, 1.0F, 1.0F);
+		session.world.playSound(null,
+				pos.getX() + 0.5D, pos.getY() + 1.0D,
+				pos.getZ() + 0.5D, SoundEvent.createVariableRangeEvent(soundId),
+				SoundSource.BLOCKS, 1.0F, 1.0F);
 	}
 
-	private static Session removeSession(UUID playerId) {
-		SOUND_MASKS.remove(playerId);
-		HELMET_CLOSES_SENT.remove(playerId);
-		return SESSIONS.remove(playerId);
+	private static Session removeSession(UUID playerUuid) {
+		DRESSING_SOUND_MASKS.remove(playerUuid);
+		return SESSIONS.remove(playerUuid);
 	}
 
-	private static ArmorDressingStationBlockEntity station(ServerLevel level,
-			BlockPos pos) {
-		return level.getBlockEntity(pos)
+	private static ArmorDressingStationBlockEntity station(
+			ServerLevel world, BlockPos pos) {
+		return world.getBlockEntity(pos)
 				instanceof ArmorDressingStationBlockEntity station
 						? station : null;
 	}
 
-	private static void beginContainment(ServerPlayer player, ServerLevel level,
-			Vec3 destination, float stationYaw) {
-		player.teleportTo(level, destination.x, destination.y, destination.z,
-				stationYaw, player.getXRot());
-		player.setSprinting(false);
-		player.setDeltaMovement(Vec3.ZERO);
-		player.hurtMarked = true;
-		player.setNoGravity(true);
-		player.noPhysics = true;
-	}
-
-	private static void restorePlayer(ServerPlayer player, Session session) {
+	private static void restorePlayer(ServerPlayer player,
+			Session session) {
 		player.setNoGravity(false);
 		player.noPhysics = false;
-		player.setDeltaMovement(Vec3.ZERO);
+		player.setDeltaMovement(0.0D, 0.0D, 0.0D);
 		player.hurtMarked = true;
-		player.teleportTo(session.level, session.returnPosition.x,
-				session.returnPosition.y, session.returnPosition.z,
+		player.teleportTo(session.world,
+				session.returnPosition.x, session.returnPosition.y,
+				session.returnPosition.z, java.util.Set.<RelativeMovement>of(),
 				session.returnYaw, session.returnPitch);
 	}
 
-	private static boolean mountPlayer(ServerPlayer player, Session session,
-			ArmorDressingStationBlockEntity station) {
-		player.setDeltaMovement(Vec3.ZERO);
+	private static void completePlayer(ServerPlayer player,
+			Session session) {
+		player.setDeltaMovement(0.0D, 0.0D, 0.0D);
 		player.hurtMarked = true;
-		player.yBodyRot = session.stationYaw;
+		// The player has occupied the station position for the whole clip.
+		// Re-teleporting here sends the pre-entry yaw/pitch back to the client,
+		// which snaps a free third-person camera at the exact animation tail.
+		// Only orient the authored body; leave the camera rotation untouched.
+		player.setYBodyRot(session.stationYaw);
 		player.yBodyRotO = session.stationYaw;
-		return mountAt(player, session.level, session.stationPos, station,
+	}
+
+	private static void mountPlayer(ServerPlayer player, Session session,
+			ArmorDressingStationBlockEntity station) {
+		completePlayer(player, session);
+		mountAt(player, session.world, session.stationPos, station,
 				session.stationPosition, session.stationYaw,
 				session.returnYaw, session.returnPitch);
 	}
 
-	private static boolean mountAt(ServerPlayer player, ServerLevel level,
-			BlockPos stationPos, ArmorDressingStationBlockEntity station,
-			Vec3 position, float yaw, float returnYaw, float returnPitch) {
-		if (player.getVehicle() != null) {
-			player.stopRiding();
+	private static boolean mountAt(ServerPlayer player,
+			ServerLevel world, BlockPos stationPos,
+			ArmorDressingStationBlockEntity station,
+			Vec3 position, float yaw, float returnYaw,
+			float returnPitch) {
+		Minecart seat = null;
+		UUID existingSeatUuid = station.seatEntityUuid();
+		if (existingSeatUuid != null
+				&& world.getEntity(existingSeatUuid)
+						instanceof Minecart existingSeat) {
+			if (player.getVehicle() == existingSeat) {
+				seat = existingSeat;
+			} else {
+				for (Entity passenger :
+						List.copyOf(existingSeat.getPassengers())) {
+					passenger.stopRiding();
+				}
+				existingSeat.discard();
+				station.clearSeat();
+			}
+		} else if (existingSeatUuid != null) {
+			station.clearSeat();
 		}
-		player.teleportTo(level, position.x, position.y, position.z,
-				yaw, returnPitch);
-		player.setDeltaMovement(Vec3.ZERO);
-		player.hurtMarked = true;
-		player.setNoGravity(true);
-		player.noPhysics = true;
-		MOUNTED.put(player.getUUID(), new MountedSession(level, stationPos,
-				position, yaw, returnYaw, returnPitch));
-		station.finishDressing(null);
-		broadcastMount(stationPos, player.getId(), true, level);
+		if (seat == null) {
+			seat = spawnStationSeat(world, position, yaw);
+			if (player.getVehicle() != null) {
+				player.stopRiding();
+			}
+			player.startRiding(seat, true);
+		}
+		if (player.getVehicle() != seat) {
+			seat.discard();
+			return false;
+		}
+		seat.setDeltaMovement(0.0D, 0.0D, 0.0D);
+		seat.hurtMarked = true;
+		MOUNTED.put(player.getUUID(), new MountedSession(
+				world, stationPos, seat.getUUID(), position, yaw,
+				returnYaw, returnPitch));
+		station.finishDressing(seat.getUUID());
+		broadcastMount(stationPos, player.getId(), true, world);
+		BackpackPlatform.broadcastState(player);
 		return true;
 	}
 
-	private static void abortStart(ServerPlayer player, ServerLevel level,
-			Vec3 returnPosition, float returnYaw, float returnPitch) {
+	private static UUID createAndMountSeat(ServerPlayer player,
+			ServerLevel world, Vec3 position, float yaw) {
+		Minecart seat = spawnStationSeat(world, position, yaw);
+		if (player.getVehicle() != null) {
+			player.stopRiding();
+		}
+		player.startRiding(seat, true);
+		if (player.getVehicle() != seat) {
+			seat.discard();
+			return null;
+		}
+		seat.setDeltaMovement(0.0D, 0.0D, 0.0D);
+		seat.hurtMarked = true;
+		return seat.getUUID();
+	}
+
+	private static Minecart spawnStationSeat(ServerLevel world,
+			Vec3 position, float yaw) {
+		Minecart seat = new Minecart(
+				world, position.x, position.y, position.z);
+		seat.setInvisible(true);
+		seat.setInvulnerable(true);
+		seat.setNoGravity(true);
+		seat.setSilent(true);
+		seat.setCustomName(Component.literal(SEAT_NAME));
+		seat.setCustomNameVisible(false);
+		seat.setYRot(yaw);
+		seat.addTag("mechaniciancombat_armor_station_seat");
+		world.addFreshEntity(seat);
+		return seat;
+	}
+
+	private static void abortStart(ServerPlayer player,
+			ServerLevel world, Vec3 returnPosition, float returnYaw,
+			float returnPitch) {
 		if (player.getVehicle() != null) {
 			player.stopRiding();
 		}
 		player.setNoGravity(false);
 		player.noPhysics = false;
-		player.setDeltaMovement(Vec3.ZERO);
+		player.setDeltaMovement(0.0D, 0.0D, 0.0D);
 		player.hurtMarked = true;
-		player.teleportTo(level, returnPosition.x, returnPosition.y,
-				returnPosition.z, returnYaw, returnPitch);
+		player.teleportTo(world, returnPosition.x, returnPosition.y,
+				returnPosition.z, java.util.Set.<RelativeMovement>of(),
+				returnYaw, returnPitch);
 	}
 
-	private static boolean hasCompleteInventorySet(ServerPlayer player) {
-		return findSlot(player, MechanicianUndersuitItem.class) >= 0
-				&& findArmorSlot(player, MechanicianArmorPiece.CHESTPLATE) >= 0
-				&& findArmorSlot(player, MechanicianArmorPiece.LEGGINGS) >= 0
-				&& findArmorSlot(player, MechanicianArmorPiece.BOOTS) >= 0;
+	private static boolean isEquippedArmorPiece(ServerPlayer player,
+			EquipmentSlot slot, MechanicianArmorPiece piece) {
+		return player.getItemBySlot(slot).getItem() instanceof MechanicianArmorItem armor
+				&& armor.piece() == piece;
 	}
 
-	private static boolean hasAnyInventoryArmorPart(ServerPlayer player) {
-		return findSlot(player, MechanicianUndersuitItem.class) >= 0
-				|| findArmorSlot(player,
-						MechanicianArmorPiece.CHESTPLATE) >= 0
-				|| findArmorSlot(player,
-						MechanicianArmorPiece.LEGGINGS) >= 0
+	/**
+	 * True only when the player possesses a complete 4-piece Mechanician suit
+	 * (undersuit + chestplate + leggings + boots) across equipped slots and
+	 * inventory. Partial sets must never be allowed to enter the dressing
+	 * station or equip incomplete pieces.
+	 */
+	private static boolean hasCompleteAvailableSet(ServerPlayer player) {
+		boolean hasUndersuit = MechanicianUndersuitItem.isEquipped(player)
+				|| findSlot(player, MechanicianUndersuitItem.class) >= 0;
+		boolean hasChest = isEquippedArmorPiece(player, EquipmentSlot.CHEST,
+				MechanicianArmorPiece.CHESTPLATE)
+				|| findArmorSlot(player, MechanicianArmorPiece.CHESTPLATE) >= 0;
+		boolean hasLegs = isEquippedArmorPiece(player, EquipmentSlot.LEGS,
+				MechanicianArmorPiece.LEGGINGS)
+				|| findArmorSlot(player, MechanicianArmorPiece.LEGGINGS) >= 0;
+		boolean hasBoots = isEquippedArmorPiece(player, EquipmentSlot.FEET,
+				MechanicianArmorPiece.BOOTS)
 				|| findArmorSlot(player, MechanicianArmorPiece.BOOTS) >= 0;
+		return hasUndersuit && hasChest && hasLegs && hasBoots;
+	}
+
+	private static boolean canEquipUndersuit(ServerPlayer player) {
+		return findSlot(player, MechanicianUndersuitItem.class) >= 0;
 	}
 
 	private static boolean equipCompleteSet(ServerPlayer player) {
-		if (!hasCompleteInventorySet(player)
-				&& !MechanicianUndersuitItem.isEquipped(player)) {
+		if (!hasCompleteAvailableSet(player)) {
 			player.displayClientMessage(Component.translatable(
-					"message.tkgun.armor_equip_failed"), true);
+					"message.mechaniciancombat.armor_equip_failed"), true);
 			return false;
 		}
-		if (!equipUndersuit(player)) {
-			player.displayClientMessage(Component.translatable(
-					"message.tkgun.requires_undersuit_slot"), true);
+		if (!MechanicianUndersuitItem.isEquipped(player)
+				&& !equipUndersuit(player)) {
 			return false;
 		}
-		equipArmorIfMissing(player,
-				MechanicianArmorPiece.CHESTPLATE, EquipmentSlot.CHEST);
-		equipArmorIfMissing(player,
-				MechanicianArmorPiece.LEGGINGS, EquipmentSlot.LEGS);
-		equipArmorIfMissing(player,
-				MechanicianArmorPiece.BOOTS, EquipmentSlot.FEET);
+		equipArmorIfMissing(player, MechanicianArmorPiece.CHESTPLATE,
+				EquipmentSlot.CHEST);
+		equipArmorIfMissing(player, MechanicianArmorPiece.LEGGINGS,
+				EquipmentSlot.LEGS);
+		equipArmorIfMissing(player, MechanicianArmorPiece.BOOTS,
+				EquipmentSlot.FEET);
 		player.containerMenu.broadcastChanges();
 		com.mechaniciancombat.ArmorAbilities.sendSnapshot(player);
-		if (!MechanicianUndersuitItem.isWearingFullSet(player)) {
-			player.displayClientMessage(Component.translatable(
-					"message.tkgun.armor_equip_failed"), true);
-			return false;
-		}
 		return true;
 	}
 
 	private static boolean equipAvailableParts(ServerPlayer player) {
-		if (!equipUndersuit(player)) {
-			player.containerMenu.broadcastChanges();
-			com.mechaniciancombat.ArmorAbilities.sendSnapshot(player);
+		if (!hasCompleteAvailableSet(player)) {
+			player.displayClientMessage(Component.translatable(
+					"message.mechaniciancombat.armor_equip_failed"), true);
 			return false;
 		}
 		boolean changed = false;
+		if (!MechanicianUndersuitItem.isEquipped(player)) {
+			changed = equipUndersuit(player);
+		}
+		if (!MechanicianUndersuitItem.isEquipped(player)) {
+			player.containerMenu.broadcastChanges();
+			com.mechaniciancombat.ArmorAbilities.sendSnapshot(player);
+			return changed;
+		}
 		changed |= equipArmorIfMissing(player,
 				MechanicianArmorPiece.CHESTPLATE, EquipmentSlot.CHEST);
 		changed |= equipArmorIfMissing(player,
@@ -686,160 +841,52 @@ public final class ArmorDressingStationService {
 				MechanicianArmorPiece.BOOTS, EquipmentSlot.FEET);
 		player.containerMenu.broadcastChanges();
 		com.mechaniciancombat.ArmorAbilities.sendSnapshot(player);
-		return changed;
+		return MechanicianUndersuitItem.isWearingFullSet(player);
 	}
 
-	/**
-	 * Pulls an undersuit from the inventory, or moves an older one out of a
-	 * non-rendering slot. The station must leave the suit in a slot the Curios
-	 * renderer actually visits; otherwise the outer armor renders without the
-	 * authored helmet.
-	 */
 	private static boolean equipUndersuit(ServerPlayer player) {
-		ICuriosItemHandler inventory = curios(player);
-		if (inventory == null) {
+		if (MechanicianUndersuitItem.isEquipped(player)) {
 			return false;
 		}
-		CurioSlot equipped = findUndersuitSlot(inventory);
-		if (equipped != null) {
-			ICurioStacksHandler handler =
-					inventory.getCurios().get(equipped.id());
-			if (handler != null && renders(handler, equipped.index())) {
-				return true;
-			}
-			return moveUndersuitToRenderingSlot(inventory, equipped);
-		}
-		int slot = findSlot(player, MechanicianUndersuitItem.class);
-		if (slot < 0) {
+		int undersuitSlot = findSlot(player,
+				MechanicianUndersuitItem.class);
+		if (undersuitSlot < 0) {
 			return false;
 		}
-		ItemStack undersuit = takeOne(player, slot);
-		CurioSlot target = findRenderingSlot(inventory, undersuit);
-		if (target == null) {
-			returnStack(player, undersuit);
-			return false;
+		ItemStack undersuit = takeOne(player, undersuitSlot);
+		ItemStack previous = player.getItemBySlot(EquipmentSlot.HEAD);
+		ArmorEquipmentTransaction.begin(player);
+		try {
+			player.setItemSlot(EquipmentSlot.HEAD, undersuit);
+		} finally {
+			ArmorEquipmentTransaction.end(player);
 		}
-		inventory.setEquippedCurio(target.id(), target.index(), undersuit);
-		ICurioStacksHandler targetHandler =
-				inventory.getCurios().get(target.id());
-		if (targetHandler != null && targetHandler.getStacks()
-				.getStackInSlot(target.index()).getItem()
-				instanceof MechanicianUndersuitItem) {
-			return true;
+		if (!previous.isEmpty()) {
+			returnStack(player, previous);
 		}
-		if (!MechanicianUndersuitItem.isEquipped(player)) {
-			returnStack(player, undersuit);
-		}
-		return false;
-	}
-
-	private static boolean moveUndersuitToRenderingSlot(
-			ICuriosItemHandler inventory, CurioSlot source) {
-		ICurioStacksHandler sourceHandler =
-				inventory.getCurios().get(source.id());
-		if (sourceHandler == null) {
-			return false;
-		}
-		ItemStack stack = sourceHandler.getStacks()
-				.getStackInSlot(source.index());
-		if (stack.isEmpty()) {
-			return false;
-		}
-		CurioSlot target = findRenderingSlot(inventory, stack);
-		if (target == null) {
-			return false;
-		}
-		inventory.setEquippedCurio(target.id(), target.index(),
-				stack.copy());
-		ICurioStacksHandler targetHandler =
-				inventory.getCurios().get(target.id());
-		if (targetHandler == null || !(targetHandler.getStacks()
-				.getStackInSlot(target.index()).getItem()
-				instanceof MechanicianUndersuitItem)) {
-			return false;
-		}
-		inventory.setEquippedCurio(source.id(), source.index(),
-				ItemStack.EMPTY);
 		return true;
-	}
-
-	private static ItemStack removeUndersuit(ServerPlayer player) {
-		ICuriosItemHandler inventory = curios(player);
-		if (inventory == null) {
-			return ItemStack.EMPTY;
-		}
-		CurioSlot slot = findUndersuitSlot(inventory);
-		if (slot == null) {
-			return ItemStack.EMPTY;
-		}
-		ICurioStacksHandler handler = inventory.getCurios().get(slot.id());
-		if (handler == null) {
-			return ItemStack.EMPTY;
-		}
-		ItemStack removed = handler.getStacks()
-				.getStackInSlot(slot.index()).copy();
-		inventory.setEquippedCurio(slot.id(), slot.index(), ItemStack.EMPTY);
-		if (!handler.getStacks().getStackInSlot(slot.index()).isEmpty()) {
-			handler.getStacks().setStackInSlot(slot.index(), ItemStack.EMPTY);
-		}
-		return removed;
-	}
-
-	private static ICuriosItemHandler curios(ServerPlayer player) {
-		return CuriosApi.getCuriosInventory(player).resolve().orElse(null);
-	}
-
-	private static CurioSlot findUndersuitSlot(
-			ICuriosItemHandler inventory) {
-		for (Map.Entry<String, ICurioStacksHandler> entry :
-				inventory.getCurios().entrySet()) {
-			ICurioStacksHandler handler = entry.getValue();
-			for (int index = 0; index < handler.getStacks().getSlots();
-					index++) {
-				if (handler.getStacks().getStackInSlot(index).getItem()
-						instanceof MechanicianUndersuitItem) {
-					return new CurioSlot(entry.getKey(), index);
-				}
-			}
-		}
-		return null;
-	}
-
-	private static CurioSlot findRenderingSlot(
-			ICuriosItemHandler inventory, ItemStack stack) {
-		List<String> ids = new ArrayList<>(inventory.getCurios().keySet());
-		ids.sort(Comparator.comparing(id -> !"charm".equals(id)));
-		for (String id : ids) {
-			ICurioStacksHandler handler = inventory.getCurios().get(id);
-			for (int index = 0; index < handler.getStacks().getSlots();
-					index++) {
-				if (!handler.getStacks().getStackInSlot(index).isEmpty()
-						|| !renders(handler, index)
-						|| !handler.getStacks().isItemValid(index, stack)) {
-					continue;
-				}
-				return new CurioSlot(id, index);
-			}
-		}
-		return null;
-	}
-
-	private static boolean renders(ICurioStacksHandler handler, int index) {
-		return index >= handler.getRenders().size()
-				|| Boolean.TRUE.equals(handler.getRenders().get(index));
 	}
 
 	private static boolean equipArmorIfMissing(ServerPlayer player,
 			MechanicianArmorPiece piece, EquipmentSlot slot) {
-		if (player.getItemBySlot(slot)
-				.getItem() instanceof MechanicianArmorItem armor
+		if (player.getItemBySlot(slot).getItem()
+				instanceof MechanicianArmorItem armor
 				&& armor.piece() == piece) {
-			ArmorUpgradeData.setStationLocked(player.getItemBySlot(slot), true);
 			return false;
 		}
 		int inventorySlot = findArmorSlot(player, piece);
 		if (inventorySlot < 0) {
 			return false;
+		}
+		equipArmor(player, piece, slot);
+		return true;
+	}
+
+	private static void equipArmor(ServerPlayer player,
+			MechanicianArmorPiece piece, EquipmentSlot slot) {
+		int inventorySlot = findArmorSlot(player, piece);
+		if (inventorySlot < 0) {
+			return;
 		}
 		ItemStack armor = takeOne(player, inventorySlot);
 		ArmorUpgradeData.setStationLocked(armor, true);
@@ -853,7 +900,6 @@ public final class ArmorDressingStationService {
 		if (!previous.isEmpty()) {
 			returnStack(player, previous);
 		}
-		return true;
 	}
 
 	private static ItemStack takeOne(ServerPlayer player, int slot) {
@@ -875,9 +921,8 @@ public final class ArmorDressingStationService {
 	}
 
 	private static int findSlot(ServerPlayer player,
-			Class<? extends net.minecraft.world.item.Item> type) {
-		for (int slot = 0; slot < player.getInventory().getContainerSize();
-				slot++) {
+			Class<? extends Item> type) {
+		for (int slot = 0; slot < player.getInventory().getContainerSize(); slot++) {
 			if (type.isInstance(player.getInventory().getItem(slot).getItem())) {
 				return slot;
 			}
@@ -887,8 +932,7 @@ public final class ArmorDressingStationService {
 
 	private static int findArmorSlot(ServerPlayer player,
 			MechanicianArmorPiece piece) {
-		for (int slot = 0; slot < player.getInventory().getContainerSize();
-				slot++) {
+		for (int slot = 0; slot < player.getInventory().getContainerSize(); slot++) {
 			ItemStack stack = player.getInventory().getItem(slot);
 			if (stack.getItem() instanceof MechanicianArmorItem armor
 					&& armor.piece() == piece) {
@@ -899,25 +943,22 @@ public final class ArmorDressingStationService {
 	}
 
 	private static void broadcast(BlockPos pos, int playerId, boolean active,
-			ServerLevel level) {
+			ServerLevel world) {
 		ArmorDressingStatePayload payload =
 				new ArmorDressingStatePayload(pos, playerId, active);
-		for (ServerPlayer viewer : level.players()) {
+		for (ServerPlayer viewer : world.getServer().getPlayerList().getPlayers()) {
 			ModNetwork.send(viewer, payload);
 		}
 	}
 
 	private static void broadcastMount(BlockPos pos, int playerId,
-			boolean mounted, ServerLevel level) {
-		ArmorDressingMountPayload payload =
-				new ArmorDressingMountPayload(pos, playerId, mounted);
-		for (ServerPlayer viewer : level.players()) {
+			boolean mounted, ServerLevel world) {
+		com.mechaniciancombat.net.ArmorDressingMountPayload payload =
+				new com.mechaniciancombat.net.ArmorDressingMountPayload(
+						pos, playerId, mounted);
+		for (ServerPlayer viewer : world.getServer().getPlayerList().getPlayers()) {
 			ModNetwork.send(viewer, payload);
 		}
-	}
-
-	private static SoundEvent sound(net.minecraft.resources.ResourceLocation id) {
-		return SoundEvent.createVariableRangeEvent(id);
 	}
 
 	private ArmorDressingStationService() {

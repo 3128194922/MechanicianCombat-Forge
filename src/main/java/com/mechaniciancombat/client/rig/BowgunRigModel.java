@@ -1,7 +1,10 @@
 package com.mechaniciancombat.client.rig;
 
+import com.mechaniciancombat.TkGun;
+import com.mechaniciancombat.api.GunDefinition;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.resources.ResourceLocation;
+import software.bernie.geckolib.cache.object.BakedGeoModel;
 import software.bernie.geckolib.model.DefaultedEntityGeoModel;
 import software.bernie.geckolib.renderer.GeoRenderer;
 
@@ -14,24 +17,47 @@ import software.bernie.geckolib.renderer.GeoRenderer;
  * 枪那一份由 {@link BowgunGunLayer} 逐骨骼补画（另一张贴图）。
  */
 public class BowgunRigModel extends DefaultedEntityGeoModel<BowgunRig> {
+	private BakedGeoModel isolatedModel;
+	private BakedGeoModel isolatedSource;
+
 	public BowgunRigModel() {
 		super(new ResourceLocation("tkgun", "bowgun_rig"));
 	}
 
+	private static GunDefinition currentDefinition(BowgunRig animatable) {
+		return TkGun.definition(animatable.player());
+	}
+
 	@Override
-    public ResourceLocation getModelResource(BowgunRig animatable, GeoRenderer<BowgunRig> renderer) { return GunVisual.model(); }
-    @Override
-    public ResourceLocation getModelResource(BowgunRig animatable) { return GunVisual.model(); }
-    @Override
-    public ResourceLocation getAnimationResource(BowgunRig animatable) { return GunVisual.animation(); }
+	public ResourceLocation getModelResource(BowgunRig animatable, GeoRenderer<BowgunRig> renderer) {
+		return currentDefinition(animatable).modelResource();
+	}
+
+	@Override
+	public ResourceLocation getModelResource(BowgunRig animatable) {
+		return currentDefinition(animatable).modelResource();
+	}
+
+	@Override
+	public ResourceLocation getAnimationResource(BowgunRig animatable) {
+		return currentDefinition(animatable).animationResource();
+	}
+
+	@Override
+	public BakedGeoModel getBakedModel(ResourceLocation location) {
+		BakedGeoModel source = super.getBakedModel(location);
+		if (isolatedModel == null || isolatedSource != source) {
+			isolatedSource = source;
+			isolatedModel = GeoModelIsolation.copy(source);
+		}
+		getAnimationProcessor().setActiveModel(isolatedModel);
+		return isolatedModel;
+	}
 
 	@Override
 	public ResourceLocation getTextureResource(BowgunRig animatable, GeoRenderer<BowgunRig> renderer) {
-		if (renderer instanceof BowgunRigRenderer rig) {
-			AbstractClientPlayer player = rig.getCurrentEntity();
-			if (player != null) {
-				return player.getSkinTextureLocation();
-			}
+		if (renderer instanceof BowgunRigRenderer rig && rig.getCurrentEntity() != null) {
+			return rig.getCurrentEntity().getSkinTextureLocation();
 		}
 		return new ResourceLocation("minecraft", "textures/entity/steve.png");
 	}

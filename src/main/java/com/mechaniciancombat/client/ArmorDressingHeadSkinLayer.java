@@ -51,13 +51,6 @@ public final class ArmorDressingHeadSkinLayer
 
 	private static AbstractClientPlayer playerAt(
 			ArmorDressingStationBlockEntity station) {
-		Minecraft client = Minecraft.getInstance();
-		if (client.level == null) {
-			return null;
-		}
-		int id = ArmorDressingClientState.playerAtStation(
-				station.getBlockPos());
-		return client.level.getEntity(id) instanceof AbstractClientPlayer player
-				? player : null;
+		return ArmorDressingClientState.playerAt(station.getBlockPos());
 	}
 }

@@ -7,19 +7,21 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 
-/** 短时灵魂锁链特效（有序节点 + 淡出）。 */
+/** Short-lived ordered world-space soul-chain visuals. */
 public final class SoulChainClientState {
 	public record Node(int entityId, Vec3 fallback) {
 	}
 
 	public record Effect(List<Node> nodes, long expiresAt, long startedAt) {
 		public float alphaAt(long now) {
-			// 链接持续期间保持完整可见；只在最后 5 tick 快速淡出。
-			long remaining = expiresAt - now;
-			if (remaining > 5L) {
+			long fadeTicks = 20L;
+			long holdTicks = Math.max(0L, (expiresAt - startedAt) - fadeTicks);
+			long elapsed = Math.max(0L, now - startedAt);
+			if (elapsed <= holdTicks) {
 				return 1.0F;
 			}
-			return Math.max(0.0F, remaining / 5.0F);
+			return Math.max(0.0F,
+					1.0F - (elapsed - holdTicks) / (float) fadeTicks);
 		}
 	}
 
@@ -30,7 +32,8 @@ public final class SoulChainClientState {
 				.map(node -> new Node(node.entityId(),
 						new Vec3(node.x(), node.y(), node.z())))
 				.toList();
-		EFFECTS.add(new Effect(nodes, now + payload.durationTicks(), now));
+		EFFECTS.add(new Effect(nodes,
+				now + payload.durationTicks(), now));
 	}
 
 	public static void tick(long now) {

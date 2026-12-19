@@ -1,43 +1,253 @@
 package com.mechaniciancombat;
 
+import com.mechaniciancombat.net.CameraShakePayload;
 import com.mechaniciancombat.net.MeleeImpactPayload;
+import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import com.mechaniciancombat.net.ModNetwork;
-import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.phys.Vec3;
+
 import java.util.List;
 
-/** Immediate knockback and camera feedback for successful melee hits. */
+/**
+ * Immediate close-combat impact feedback. This service never pauses entity,
+ * camera, input or animation timelines and applies knockback immediately.
+ */
 public final class MeleeImpactService {
-    public static void apply(ServerPlayer attacker, TkGunServer.PState state, List<Entity> targets, Vec3 forward,
-                             int baseTicks, boolean critical, boolean cameraShake) {
-        if (attacker.getServer() == null || targets.isEmpty()) return;
-        int ticks = Math.min(8, Math.max(1, baseTicks + (critical ? 2 : 0)));
-        int[] ids = new int[targets.size()]; int[] effects = new int[targets.size()];
-        for (int i=0; i<targets.size(); i++) {
-            Entity target = targets.get(i); ids[i] = target.getId();
-            effects[i] = attacker.getRandom().nextInt(3);
-            Vec3 center = target.getBoundingBox().getCenter();
-            Vec3 outward = attacker.getEyePosition().subtract(center); outward = new Vec3(outward.x,0,outward.z);
-            if (outward.lengthSqr() < 1.0E-6D) outward = forward.scale(-1);
-            outward = outward.normalize();
-            Vec3 point = new Vec3(center.x + outward.x * (target.getBbWidth()*.5D+.2D), target.getY()+target.getBbHeight()*.62D, center.z+outward.z*(target.getBbWidth()*.5D+.2D));
-            attacker.serverLevel().sendParticles(TkGunParticles.GRAPESHOT_IMPACT, point.x, point.y, point.z, 1,0,0,0,0);
-            if (target instanceof LivingEntity living) {
-                living.knockback(.35D, forward.x, forward.z);
-            }
-        }
-        TkGunServer.playSound(attacker, TkGun.id("hit"), 2.0F, 2.0F);
-        boolean shake = cameraShake || state.meleeCombo == 3 && !state.meleeHoldOver
-                || state.meleeHoldOver && state.meleeHoldHits == 3;
-        var payload = new MeleeImpactPayload(attacker.getId(), ids, effects, ticks,
-                critical, false, shake);
-        for (ServerPlayer viewer : attacker.getServer().getPlayerList().getPlayers()) ModNetwork.send(viewer, payload);
-    }
-    public static void tick(MinecraftServer server) {
-        // Kept for call-site compatibility; there is no deferred hitstop state.
-    }
-    private MeleeImpactService() { }
+	public static final int ATK_1_TICKS = 3;
+	public static final int ATK_2_TICKS = 3;
+	public static final int ATK_3_TICKS = 4;
+	public static final int ATK_4_TICKS = 5;
+	public static final int HOLD_OVER_TICKS = 4;
+	public static final int DASH_TICKS = 4;
+	public static final int RANGED_IMPACT_TICKS = ATK_3_TICKS;
+	public static final float GUN_SHOT_SHAKE_SCALE = 0.7F;
+	public static final int CRIT_BONUS_TICKS = 2;
+	public static final int MAX_FEEDBACK_TICKS = 8;
+	public static final double KNOCKBACK_STRENGTH = 0.35D;
+	private static boolean registered;
+
+	private MeleeImpactService() {
+	}
+
+	/** Registers the server death hook that emits kill_spark on any player kill. */
+	public static void register() {
+		if (registered) {
+			return;
+		}
+		registered = true;
+		ServerLivingEntityEvents.AFTER_DEATH.register(
+				MeleeImpactService::onLivingDeath);
+	}
+
+	private static void onLivingDeath(LivingEntity entity, DamageSource source) {
+		if (entity == null || !(entity.level() instanceof ServerLevel world)) {
+			return;
+		}
+		ServerPlayer killer = resolveKillerPlayer(entity, source);
+		if (killer == null) {
+			return;
+		}
+		sendKillSpark(world, killer, entity);
+	}
+
+	/**
+	 * Resolves the player credited for killing {@code entity} under any damage
+	 * type (melee, guns, mortar, turrets, explosions, knockback/fire, tames).
+	 */
+	private static ServerPlayer resolveKillerPlayer(LivingEntity entity,
+			DamageSource source) {
+		if (source != null) {
+			if (source.getEntity() instanceof ServerPlayer player) {
+				return player;
+			}
+			if (source.getDirectEntity() instanceof ServerPlayer player) {
+				return player;
+			}
+			if (source.getEntity() instanceof net.minecraft.world.entity.OwnableEntity tameable
+					&& tameable.getOwner() instanceof ServerPlayer owner) {
+				return owner;
+			}
+		}
+		if (entity.getKillCredit() instanceof ServerPlayer adversary) {
+			return adversary;
+		}
+		if (entity.getLastHurtByMob() instanceof ServerPlayer attacker) {
+			return attacker;
+		}
+		return null;
+	}
+
+	/** Broadcasts the authored kill_spark slash effect for a melee kill. */
+	public static void sendKillSpark(ServerLevel world, Entity attacker,
+			LivingEntity target) {
+		if (world == null || target == null) {
+			return;
+		}
+		int attackerId = attacker == null ? -1 : attacker.getId();
+		MeleeImpactPayload payload = new MeleeImpactPayload(
+				attackerId,
+				new int[]{target.getId()},
+				new int[]{TkGunParticles.KILL_SPARK_EFFECT_ID},
+				0, false, false);
+		for (ServerPlayer viewer : world.getServer().getPlayerList().getPlayers()) {
+			if (viewer == attacker
+					|| viewer.distanceToSqr(target) <= 96.0D * 96.0D) {
+				ModNetwork.send(viewer, payload);
+			}
+		}
+	}
+
+	public static int ticksForStep(int step) {
+		return switch (step) {
+			case 1 -> ATK_1_TICKS;
+			case 2 -> ATK_2_TICKS;
+			case 3 -> ATK_3_TICKS;
+			default -> ATK_4_TICKS;
+		};
+	}
+
+	public static void sendCameraShake(ServerPlayer player, int ticks,
+			boolean critical) {
+		sendCameraShake(player, ticks, critical, 1.0F);
+	}
+
+	public static void sendCameraShake(ServerPlayer player, int ticks,
+			boolean critical, float intensityScale) {
+		if (player == null || ticks <= 0) {
+			return;
+		}
+		ModNetwork.send(player,
+				new CameraShakePayload(ticks, critical, intensityScale));
+	}
+
+	public static void sendVerticalSlamFeedback(ServerPlayer player,
+			int ticks, float intensityScale, int hitstopTicks) {
+		if (player == null || (ticks <= 0 && hitstopTicks <= 0)) {
+			return;
+		}
+		ModNetwork.send(player,
+				new CameraShakePayload(Math.max(0, ticks), true,
+						intensityScale, true, Math.max(0, hitstopTicks)));
+	}
+
+	public static void sendGunShotShake(ServerPlayer player) {
+		sendCameraShake(player, RANGED_IMPACT_TICKS, false,
+				GUN_SHOT_SHAKE_SCALE);
+	}
+
+	public static void apply(ServerPlayer attacker,
+			List<Entity> targets, Vec3 forward, int baseTicks,
+			boolean critical, boolean cameraShake) {
+		apply(attacker, targets, forward, baseTicks, critical, cameraShake,
+				true);
+	}
+
+	public static void apply(ServerPlayer attacker,
+			List<Entity> targets, Vec3 forward, int baseTicks,
+			boolean critical, boolean cameraShake, boolean applyKnockback) {
+		apply(attacker, targets, forward, baseTicks, critical, cameraShake,
+				applyKnockback, TkGun.SND_MELEE_HIT, 2.0F, 2.0F);
+	}
+
+	public static void apply(ServerPlayer attacker,
+			List<Entity> targets, Vec3 forward, int baseTicks,
+			boolean critical, boolean cameraShake, boolean applyKnockback,
+			ResourceLocation impactSound, float impactVolume, float impactPitch) {
+		applyInternal(attacker, targets, forward, baseTicks, critical,
+				cameraShake, applyKnockback, impactSound, impactVolume,
+				impactPitch, true);
+	}
+
+	public static void applyThunderHammer(ServerPlayer attacker,
+			List<Entity> targets, Vec3 forward, int baseTicks) {
+		applyInternal(attacker, targets, forward, baseTicks, false, false,
+				true, TkGun.SND_HAMMER_HIT, 1.75F, 1.0F, false);
+	}
+
+	private static void applyInternal(ServerPlayer attacker,
+			List<Entity> targets, Vec3 forward, int baseTicks,
+			boolean critical, boolean cameraShake, boolean applyKnockback,
+			ResourceLocation impactSound, float impactVolume, float impactPitch,
+			boolean slashHitEffects) {
+		if (attacker.getServer() == null || targets == null
+				|| targets.isEmpty()) {
+			return;
+		}
+		int feedbackTicks = Math.min(MAX_FEEDBACK_TICKS,
+				Math.max(1, baseTicks + (critical ? CRIT_BONUS_TICKS : 0)));
+		int[] targetIds = new int[targets.size()];
+		int[] effectIds = new int[targets.size()];
+		boolean impactSoundPlayed = false;
+		Vec3 attackBack = new Vec3(forward.x, 0.0D, forward.z);
+		if (attackBack.lengthSqr() < 1.0E-6D) {
+			double yaw = Math.toRadians(attacker.getYRot());
+			attackBack = new Vec3(Math.sin(yaw), 0.0D, -Math.cos(yaw));
+		}
+		attackBack = attackBack.normalize();
+		for (int index = 0; index < targets.size(); index++) {
+			Entity target = targets.get(index);
+			targetIds[index] = target.getId();
+			effectIds[index] = slashHitEffects && target.isAlive()
+					? attacker.getRandom().nextInt(
+							TkGunParticles.MELEE_HIT_EFFECTS.length)
+					: -1;
+			Vec3 center = target.getBoundingBox().getCenter();
+			Vec3 outward = attacker.getEyePosition().subtract(center);
+			outward = new Vec3(outward.x, 0.0D, outward.z);
+			if (outward.lengthSqr() < 1.0E-6D) {
+				double yaw = Math.toRadians(attacker.getYRot());
+				outward = new Vec3(Math.sin(yaw), 0.0D, -Math.cos(yaw));
+			}
+			outward = outward.normalize();
+			double surfaceOffset = target.getBbWidth() * 0.5D + 0.2D;
+			Vec3 impactPos = new Vec3(
+					center.x + outward.x * surfaceOffset,
+					target.getY() + target.getBbHeight() * 0.62D,
+					center.z + outward.z * surfaceOffset);
+			if (!impactSoundPlayed) {
+				impactSoundPlayed = true;
+				boolean hammerHit = TkGun.SND_HAMMER_HIT.equals(impactSound);
+				// Bystanders hear the spatial impact at the target; the attacker
+				// always receives a non-positional hit-confirmation sound directly.
+				attacker.serverLevel().playSound(
+						attacker, impactPos.x,
+						impactPos.y, impactPos.z,
+						SoundEvent.createVariableRangeEvent(impactSound),
+						hammerHit ? SoundSource.MASTER
+								: SoundSource.PLAYERS,
+						impactVolume, impactPitch);
+				TkGunServer.sendHitConfirmation(attacker, false,
+						impactSound, 1.0F, impactPitch);
+			}
+			if (applyKnockback && target instanceof LivingEntity living) {
+				// LivingEntity#takeKnockback subtracts this vector, so pass the
+				// negative attack direction to push the target forward once.
+				living.knockback(KNOCKBACK_STRENGTH,
+						-attackBack.x, -attackBack.z);
+			}
+		}
+
+		MeleeImpactPayload payload = new MeleeImpactPayload(
+				attacker.getId(), targetIds, effectIds, feedbackTicks,
+				critical, cameraShake);
+		for (ServerPlayer viewer :
+				attacker.serverLevel().players()) {
+			if (viewer == attacker
+					|| viewer.distanceToSqr(attacker) <= 96.0D * 96.0D) {
+				ModNetwork.send(viewer, payload);
+			}
+		}
+		TkGun.LOGGER.info(
+				"[mechaniciancombat] melee impact: feedbackTicks={} critical={} targets={} player={}",
+				feedbackTicks, critical, targets.size(),
+				attacker.getName().getString());
+	}
 }

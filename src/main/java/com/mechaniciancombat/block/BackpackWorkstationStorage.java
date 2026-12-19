@@ -1,11 +1,16 @@
 package com.mechaniciancombat.block;
 
-import net.minecraft.core.BlockPos;
+import com.mechaniciancombat.item.BackpackPartItem;
+import com.mechaniciancombat.item.BackpackUpgradeData;
+import com.mechaniciancombat.item.CombatBackpackItem;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
 
-/** Shared temporary backpack inventory surface for workstation blocks. */
+/** Shared temporary backpack inventory surface for the two workstation blocks. */
 public interface BackpackWorkstationStorage {
 	int BACKPACK_SLOT = 0;
 	int PART_SLOT_START = 1;
@@ -14,19 +19,70 @@ public interface BackpackWorkstationStorage {
 
 	SimpleContainer backpackInventory();
 
-	default void dropBackpackInventory(Level level, BlockPos pos) {
-		if (level.isClientSide) {
+	default ItemStack backpackForDrops(Level world) {
+		return backpackInventory().getItem(BACKPACK_SLOT);
+	}
+
+	default void dropBackpackInventory(Level world, BlockPos pos) {
+		if (!(world instanceof ServerLevel)) {
 			return;
 		}
 		SimpleContainer inventory = backpackInventory();
+		ItemStack backpack = backpackForDrops(world);
 		for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
 			ItemStack stack = inventory.getItem(slot);
-			if (!stack.isEmpty()) {
-				net.minecraft.world.Containers.dropItemStack(level,
-						pos.getX() + 0.5D, pos.getY() + 0.5D,
-						pos.getZ() + 0.5D, stack);
+			if (!stack.isEmpty()
+					&& !isInstalledPartAlreadyStored(backpack, stack, slot)) {
+				Block.popResource(world, pos, stack);
 			}
 		}
 		inventory.clearContent();
+	}
+
+	private static boolean isInstalledPartAlreadyStored(ItemStack backpack,
+			ItemStack stack, int inventorySlot) {
+		if (!(backpack.getItem() instanceof CombatBackpackItem)
+				|| !(stack.getItem() instanceof BackpackPartItem part)) {
+			return false;
+		}
+		int partSlot = inventorySlot
+				- PART_SLOT_START;
+		return switch (part.kind()) {
+			case CORE -> BackpackUpgradeData.hasCore(backpack)
+					&& partSlot == storedSlot(
+							BackpackUpgradeData.coreSlot(backpack), 0);
+			case LAUNCHER, AUTO_LAUNCHER, SUMMON_ANTENNA, JUMP_THRUSTER,
+					BATTLE_BANNER ->
+					BackpackUpgradeData.hasLauncher(backpack)
+							&& partSlot == storedSlot(
+									BackpackUpgradeData.launcherSlot(backpack), 1)
+							&& part.kind() == kindFor(
+									BackpackUpgradeData.launcherType(backpack));
+			case MISSILE_BOX -> BackpackUpgradeData.hasMissileBox(backpack)
+					&& partSlot == storedSlot(
+							BackpackUpgradeData.missileBoxSlot(backpack), 3);
+			case GOLEM_CAPSULE -> BackpackUpgradeData.hasGolemCapsule(backpack)
+					&& partSlot == storedSlot(
+							BackpackUpgradeData.golemCapsuleSlot(backpack), 3);
+			case FORTRESS_CAPSULE -> BackpackUpgradeData.hasFortressCapsule(backpack)
+					&& partSlot == storedSlot(
+							BackpackUpgradeData.fortressCapsuleSlot(backpack), 3);
+		};
+	}
+
+	private static int storedSlot(int stored, int fallback) {
+		return stored >= 0 && stored < PART_SLOT_COUNT
+				? stored : fallback;
+	}
+
+	private static BackpackPartItem.Kind kindFor(
+			BackpackUpgradeData.LauncherType type) {
+		return switch (type) {
+			case AUTO -> BackpackPartItem.Kind.AUTO_LAUNCHER;
+			case SUMMON_ANTENNA -> BackpackPartItem.Kind.SUMMON_ANTENNA;
+			case JUMP_THRUSTER -> BackpackPartItem.Kind.JUMP_THRUSTER;
+			case BATTLE_BANNER -> BackpackPartItem.Kind.BATTLE_BANNER;
+			case PORTABLE, NONE -> BackpackPartItem.Kind.LAUNCHER;
+		};
 	}
 }

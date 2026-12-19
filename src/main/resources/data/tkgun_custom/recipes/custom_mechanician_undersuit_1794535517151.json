@@ -1,0 +1,24 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "A A",
+    "BCB",
+    "AAA"
+  ],
+  "key": {
+    "A": {
+      "item": "tkgun:infused_leather"
+    },
+    "B": {
+      "item": "tkgun:arcane_alloy"
+    },
+    "C": {
+      "item": "tkgun:rose_alloy_cycle_battery"
+    }
+  },
+  "result": {
+    "count": 1,
+    "item": "tkgun:mechanician_undersuit"
+  }
+}

@@ -3,8 +3,6 @@ package com.mechaniciancombat.net;
 import com.mechaniciancombat.TkGun;
 import net.minecraft.network.FriendlyByteBuf;
 
-
-
 /**
  * 客户端 -> 服务端：**动画音效关键帧到点了**（只报名字：`bolt` / `reload` / `reload2` / `vent` /
  * `mag` / `empty` / `roll` / `steam`）。
@@ -18,12 +16,13 @@ import net.minecraft.network.FriendlyByteBuf;
  * 而且手里必须拿着破垒重炮。
  */
 public record GunSoundPayload(String sound) implements ModPacket {
+	private static final int MAX_SOUND_KEY_LENGTH = 64;
 	public static final PacketType<GunSoundPayload> ID =
 			new PacketType<>(GunSoundPayload.class, TkGun.id("sound_key"));
 
 	public static final PacketCodec<GunSoundPayload> CODEC = PacketCodec.of(
-			(value, buf) -> buf.writeUtf(value.sound(), 16),
-			buf -> new GunSoundPayload(buf.readUtf(16)));
+			(value, buf) -> buf.writeUtf(value.sound(), MAX_SOUND_KEY_LENGTH),
+			buf -> new GunSoundPayload(buf.readUtf(MAX_SOUND_KEY_LENGTH)));
 
 	@Override
 	public PacketType<? extends ModPacket> getId() {

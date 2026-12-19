@@ -3,8 +3,6 @@ package com.mechaniciancombat.net;
 import com.mechaniciancombat.TkGun;
 import net.minecraft.network.FriendlyByteBuf;
 
-
-
 /**
  * 客户端 -> 服务端：**手动装填** —— 绑在 **F 键**上。
  *

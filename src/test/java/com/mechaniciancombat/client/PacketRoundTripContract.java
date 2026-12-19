@@ -27,7 +27,8 @@ public final class PacketRoundTripContract {
 				() -> new WarBannerAnchorPayload(1.5D, 64.25D, -3.75D, 90.5F),
 				WarBannerAnchorPayload.CODEC, failures);
 		roundTrip("JumpBackpackPayload",
-				() -> new JumpBackpackPayload(true), JumpBackpackPayload.CODEC, failures);
+				() -> new JumpBackpackPayload(true, 0.25F, -0.75F, false),
+				JumpBackpackPayload.CODEC, failures);
 		roundTrip("MissileBoxPayload",
 				() -> new MissileBoxPayload(false, 8.5D, 70.0D, -9.25D,
 						1.25D, -0.5D, 0.55D, 0.45D, missilePorts()),
@@ -45,18 +46,22 @@ public final class PacketRoundTripContract {
 				() -> new SoulAnchorStatusPayload(3, 21, 2, 300, 0xFFFF00FF),
 				SoulAnchorStatusPayload.CODEC, failures);
 		roundTrip("KineticSwordMovementPayload",
-				() -> new KineticSwordMovementPayload(true),
+				() -> new KineticSwordMovementPayload(true, false),
 				KineticSwordMovementPayload.CODEC, failures);
 		roundTrip("KineticStancePayload",
 				KineticStancePayload::new, KineticStancePayload.CODEC, failures);
 		roundTrip("GunStatePayload",
-				() -> new GunStatePayload(9, (byte) 0, 12, 40, 2, 3,
-						true, false, 77, true, 30, 0, 10, "tkgun:bolt", 5,
+				() -> new GunStatePayload(
+						9, (byte) 0, 12, 40, 2, 3,
+						true, false, 77, true, true,
+						30, 0, 10, "tkgun:bolt", 5, 6, 10, 10,
 						false, true, false, true, false, false, false,
-						true, false, true, false, true, 62, true),
+						true, false, true, false, true, 4, true,
+						false, true, false, false, 2, true),
 				GunStatePayload.CODEC, failures);
 		roundTrip("ArmorAbilityPayload",
-				() -> new ArmorAbilityPayload(true, false, true, 3, 7, 900, 40, 120),
+				() -> new ArmorAbilityPayload(true, false, true, true,
+						3, 7, 900, 40, 120),
 				ArmorAbilityPayload.CODEC, failures);
 		roundTrip("SoulChainPayload",
 				() -> new SoulChainPayload(java.util.List.of(
@@ -74,10 +79,12 @@ public final class PacketRoundTripContract {
 						"tkgun:test_recipe", 0.35F, 200),
 				RecipeEditorActionPayload.CODEC, failures);
 		roundTrip("GunFirePayload",
-				() -> new GunFirePayload(1.0D, 2.0D, 3.0D, 0.0D, 0.0D, 1.0D),
+				() -> new GunFirePayload(1.0D, 2.0D, 3.0D,
+						0.0D, 0.0D, 1.0D, 0.5D, -0.25D, 0.75D),
 				GunFirePayload.CODEC, failures);
 		roundTrip("GunRollPayload",
-				() -> new GunRollPayload(1, -1, 90.0F), GunRollPayload.CODEC, failures);
+				() -> new GunRollPayload(0.5F, -0.5F, true, false),
+				GunRollPayload.CODEC, failures);
 		roundTrip("GunMeleePayload",
 				() -> new GunMeleePayload(true, false), GunMeleePayload.CODEC, failures);
 
@@ -97,40 +104,47 @@ public final class PacketRoundTripContract {
 	 * `ModNetwork.register(...)` 注册表 ↔ 服务端 `registerGlobalReceiver` ↔ 客户端同名调用。
 	 */
 	private static void checkEveryRegisteredPacketHasReceiver() {
-		java.nio.file.Path network = java.nio.file.Path.of(
-				"src/main/java/com/mechaniciancombat/net/ModNetwork.java");
-		java.nio.file.Path server = java.nio.file.Path.of(
-				"src/main/java/com/mechaniciancombat/TkGunServer.java");
-		java.nio.file.Path client = java.nio.file.Path.of(
-				"src/main/java/com/mechaniciancombat/client/TkGunClient.java");
-		for (java.nio.file.Path path : new java.nio.file.Path[]{network, server, client}) {
-			if (!java.nio.file.Files.isRegularFile(path)) {
-				return;                       // 打包产物里没有源码：跳过
-			}
+		java.nio.file.Path root = java.nio.file.Path.of(
+				"src/main/java/com/mechaniciancombat");
+		if (!java.nio.file.Files.isDirectory(root)) {
+			return;                       // 打包产物里没有源码：跳过
 		}
-		String networkText = readText(network);
-		String serverText = readText(server);
-		String clientText = readText(client);
+		java.util.List<java.nio.file.Path> sources;
+		StringBuilder allText = new StringBuilder();
+		try (var stream = java.nio.file.Files.walk(root)) {
+			sources = stream.filter(path -> path.toString().endsWith(".java"))
+					.sorted().toList();
+			for (java.nio.file.Path path : sources) {
+				allText.append(java.nio.file.Files.readString(path,
+						java.nio.charset.StandardCharsets.UTF_8)).append('\n');
+			}
+		} catch (java.io.IOException error) {
+			throw new AssertionError("cannot scan application sources", error);
+		}
+		String text = allText.toString();
 
-		// 注册表：`register(<id>, <Type>.ID, ...)`
+		// 注册表：Forge 适配层仍由上游的 PayloadTypeRegistry 调用驱动。
 		java.util.Set<String> registered = new java.util.TreeSet<>();
 		java.util.regex.Matcher m = java.util.regex.Pattern
-				.compile("register\\(\\s*\\d+\\s*,\\s*(\\w+)\\.ID").matcher(networkText);
+				.compile("PayloadTypeRegistry\\s*\\.\\s*play(?:C2S|S2C)\\s*\\(\\s*\\)"
+						+ "\\s*\\.\\s*register\\s*\\(\\s*"
+						+ "(?:com\\.mechaniciancombat\\.net\\.)?(\\w+)\\.ID\\s*,")
+				.matcher(text);
 		while (m.find()) {
 			registered.add(m.group(1));
 		}
 		if (registered.isEmpty()) {
-			throw new AssertionError("could not parse any register(...) calls in " + network);
+			throw new AssertionError("could not parse any PayloadTypeRegistry register(...) calls");
 		}
-		// 接收端：允许全限定名或简单名两种写法（本地两种都有）。
+		// 接收端允许 ModNetwork (server) 和 ClientNetwork (client) 两种适配入口。
 		java.util.Set<String> handled = new java.util.TreeSet<>();
-		for (String text : new String[]{serverText, clientText}) {
-			java.util.regex.Matcher h = java.util.regex.Pattern
-					.compile("registerGlobalReceiver\\(\\s*(?:com\\.mechaniciancombat\\.net\\.)?(\\w+)\\.ID")
-					.matcher(text);
-			while (h.find()) {
-				handled.add(h.group(1));
-			}
+		java.util.regex.Matcher h = java.util.regex.Pattern
+				.compile("(?:ModNetwork|ClientNetwork)\\s*\\.\\s*"
+						+ "register(?:Global|Client)Receiver\\s*\\(\\s*"
+						+ "(?:com\\.mechaniciancombat\\.net\\.)?(\\w+)\\.ID\\s*,")
+				.matcher(text);
+		while (h.find()) {
+			handled.add(h.group(1));
 		}
 		java.util.List<String> orphaned = new java.util.ArrayList<>();
 		for (String type : registered) {

@@ -37,25 +37,45 @@ public final class ShoulderCameraAnglesContract {
         } catch (ReflectiveOperationException e) {
             throw new AssertionError("camera interpolation contract", e);
         }
+        checkR1614CouplingContract();
+        System.out.println("ShoulderCameraAnglesContract: r1614 camera and focus decoupling checks passed");
+    }
+
+    private static void checkR1614CouplingContract() {
         for (var state : new com.mechaniciancombat.TkGun.State[] {
                 com.mechaniciancombat.TkGun.State.AIM,
+                com.mechaniciancombat.TkGun.State.AIM_FAST,
+                com.mechaniciancombat.TkGun.State.AIM_SLIDE,
                 com.mechaniciancombat.TkGun.State.AIM_HOLD,
-                com.mechaniciancombat.TkGun.State.FIRE,
-                com.mechaniciancombat.TkGun.State.RELOAD}) {
-            if (!ShoulderCouplingState.focusFollowsCamera(true, state))
-                throw new AssertionError("focus must track camera in " + state);
+                com.mechaniciancombat.TkGun.State.MORTAR_TO_FOCUS}) {
+            if (!state.isAiming())
+                throw new AssertionError("r1614 aiming state must report isAiming: " + state);
         }
         for (var state : new com.mechaniciancombat.TkGun.State[] {
                 com.mechaniciancombat.TkGun.State.ROLL,
                 com.mechaniciancombat.TkGun.State.ROLL_TO_IDLE,
                 com.mechaniciancombat.TkGun.State.SLIDE,
                 com.mechaniciancombat.TkGun.State.SLIDE_READY}) {
-            if (ShoulderCouplingState.focusFollowsCamera(true, state))
-                throw new AssertionError("dodge must not track camera in " + state);
+            if (!state.isDodgeMotion() || !state.blocksAimInput())
+                throw new AssertionError("dodge state must own the camera and block aim: " + state);
         }
-        if (ShoulderCouplingState.focusFollowsCamera(false, com.mechaniciancombat.TkGun.State.IDLE))
-            throw new AssertionError("idle must remain decoupled");
-        System.out.println("ShoulderCameraAnglesContract: 9 checks passed");
+        if (com.mechaniciancombat.TkGun.State.IDLE.blocksAimInput())
+            throw new AssertionError("idle must remain decoupled and aimable");
+        String source;
+        try {
+            source = java.nio.file.Files.readString(
+                    java.nio.file.Path.of("src/main/java/com/mechaniciancombat/client/ShoulderCouplingState.java"),
+                    java.nio.charset.StandardCharsets.UTF_8);
+        } catch (java.io.IOException error) {
+            throw new AssertionError("cannot read ShoulderCouplingState", error);
+        }
+        String code = source.replaceAll("\\s+", " ");
+        if (!code.contains("GunClientState.focusish(id) || GunClientState.aimLocked(id)")) {
+            throw new AssertionError("focus and aim locks must keep the shoulder camera decoupled");
+        }
+        if (!code.contains("case ROLL, ROLL_TO_IDLE, SLIDE, SLIDE_READY, OVERHEAT, OVER, INSPECT, SKILL_JUMP, FALL_ATTACK, FALL_ATTACK_RECOVERY -> false;")) {
+            throw new AssertionError("dodge and non-aim action states must disable coupling");
+        }
     }
 
     private static void close(float actual, float expected, String message) {

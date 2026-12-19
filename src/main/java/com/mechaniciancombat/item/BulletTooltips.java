@@ -9,7 +9,9 @@ import java.util.List;
 /** 弹药 tooltip 的统一排版：标点只用于拆分，不进入实际显示文本。 */
 final class BulletTooltips {
 	static void addDamage(List<Component> tooltip, String damageKey) {
-		tooltip.add(Component.translatable("tooltip.tkgun.damage", Component.translatable(damageKey))
+		tooltip.add(Component.translatable(
+				"tooltip.mechaniciancombat.damage",
+				Component.translatable(damageKey).withStyle(ChatFormatting.GOLD))
 				.withStyle(ChatFormatting.GRAY));
 	}
 
@@ -22,7 +24,7 @@ final class BulletTooltips {
 				continue;
 			}
 			MutableComponent text = first
-					? Component.translatable("tooltip.tkgun.effect", Component.literal(line))
+					? Component.translatable("tooltip.mechaniciancombat.effect", Component.literal(line))
 					: Component.literal(line);
 			tooltip.add(text.withStyle(ChatFormatting.GRAY));
 			first = false;

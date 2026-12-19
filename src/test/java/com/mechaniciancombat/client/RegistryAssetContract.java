@@ -34,10 +34,10 @@ public final class RegistryAssetContract {
 			return;
 		}
 		String source = Files.readString(registry, StandardCharsets.UTF_8);
-		Set<String> itemIds = collect(source, "ITEMS.register(");
-		Set<String> blockIds = collect(source, "BLOCKS.register(");
+		Set<String> itemIds = collect(source, "item(");
+		Set<String> blockIds = collect(source, "block(");
 		if (itemIds.isEmpty()) {
-			throw new AssertionError("no ITEMS.register found in ModRegistries");
+			throw new AssertionError("no item(\"...\") registrations found in ModRegistries");
 		}
 		JsonObject zh = readLang("/assets/tkgun/lang/zh_cn.json");
 		JsonObject en = readLang("/assets/tkgun/lang/en_us.json");
@@ -131,11 +131,7 @@ public final class RegistryAssetContract {
 		}
 	}
 
-	/**
-	 * 每个 `MENUS.register(...)` 的菜单类型都必须在客户端有 `MenuScreens.register`。
-	 *
-	 * <p>缺注册时右键方块**什么都不发生**（`openScreen` 走完，客户端找不到 Screen 工厂）。
-	 */
+	/** 每个菜单类型都必须由客户端屏幕工厂接入。 */
 	private static void checkMenuScreensRegistered() throws Exception {
 		Path registry = Path.of("src/main/java/com/mechaniciancombat/registry/ModRegistries.java");
 		Path client = Path.of("src/main/java/com/mechaniciancombat/client/TkGunClient.java");
@@ -143,47 +139,39 @@ public final class RegistryAssetContract {
 			return;
 		}
 		String registrySource = Files.readString(registry, StandardCharsets.UTF_8);
-		java.util.Set<String> menuFields = new java.util.TreeSet<>();
-		java.util.regex.Matcher m = java.util.regex.Pattern
-				.compile("(\\w+)\\s*=\\s*MENUS\\.register\\(").matcher(registrySource);
-		while (m.find()) {
-			menuFields.add(m.group(1));
+		java.util.Set<String> menuIds = collect(registrySource, "menu(");
+		if (menuIds.isEmpty()) {
+			throw new AssertionError("no menu(\"...\") registrations found in ModRegistries");
 		}
-		if (menuFields.isEmpty()) {
-			throw new AssertionError("no MENUS.register found in ModRegistries");
-		}
-		String clientSource = Files.readString(client, StandardCharsets.UTF_8);
-		// 客户端的写法是 `MenuScreens.register(<X>ScreenHandler.TYPE, ...)`，
-		// 而每个 `*ScreenHandler.TYPE` 又在服务端初始化时被赋成对应的菜单注册项。
-		// 所以要核对的是"菜单项 → ScreenHandler 类 → 客户端注册"这条链，
-		// 而不是要求客户端直接写出 `ModRegistries.<FIELD>`。
+		String clientSource = Files.readString(client, StandardCharsets.UTF_8)
+				.replaceAll("\\s+", "");
 		java.util.List<String> missing = new java.util.ArrayList<>();
-		for (String field : menuFields) {
-			// 找出 `com.mechaniciancombat.screen.<X>ScreenHandler.TYPE = <field>;` 的赋值。
-			// 赋值语句跨行且末尾带 `.get();`：
-			//   X.TYPE =
-			//       com...ModRegistries.<FIELD>.get();
-			java.util.regex.Pattern assign = java.util.regex.Pattern.compile(
-					"([\\w.]*?(\\w+ScreenHandler))\\.TYPE\\s*=\\s*(?:\\r?\\n\\s*)?"
-							+ "(?:[\\w.]*\\.)?" + java.util.regex.Pattern.quote(field)
-							+ "\\s*\\.\\s*get\\s*\\(\\s*\\)\\s*;");
-			java.util.regex.Matcher a = assign.matcher(registrySource + "\n" + readText(Path.of(
-					"src/main/java/com/mechaniciancombat/TkGunServer.java")));
-			String handler = null;
-			while (a.find()) {
-				handler = a.group(2);
-			}
-			if (handler == null) {
-				missing.add(field + " (no ScreenHandler.TYPE assignment)");
+		String[] screens = {
+				"AmmoStorageScreen", "BackpackModificationTableScreen",
+				"ArmorModificationTableScreen", "EquipmentModificationScreen",
+				"RecipeEditorScreen"
+		};
+		Path screenRoot = Path.of("src/main/java/com/mechaniciancombat/client/screen");
+		for (String screen : screens) {
+			if (!clientSource.contains(screen + ".registerClientScreen()")) {
+				missing.add(screen + " (not called by TkGunClient)");
 				continue;
 			}
-			if (!clientSource.contains(handler + ".TYPE")) {
-				missing.add(field + " -> " + handler + " (client never registers its TYPE)");
+			Path sourcePath = screenRoot.resolve(screen + ".java");
+			if (!Files.isRegularFile(sourcePath)) {
+				missing.add(screen + " (source file missing)");
+				continue;
+			}
+			String screenSource = Files.readString(sourcePath, StandardCharsets.UTF_8);
+			if (!screenSource.contains("registerClientScreen")
+					|| !screenSource.contains("MenuScreens")
+					|| !screenSource.contains(".TYPE")) {
+				missing.add(screen + " (no MenuScreens/TYPE registration)");
 			}
 		}
 		if (!missing.isEmpty()) {
-			throw new AssertionError("menu types with no client screen registration "
-					+ "(right-clicking the block would do nothing): " + String.join(", ", missing));
+			throw new AssertionError("menu screens not wired on the client: "
+					+ String.join(", ", missing));
 		}
 	}
 

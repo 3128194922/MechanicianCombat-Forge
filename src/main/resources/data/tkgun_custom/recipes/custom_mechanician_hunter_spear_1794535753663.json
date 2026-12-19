@@ -1,0 +1,27 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "ABA",
+    "CDC",
+    " C "
+  ],
+  "key": {
+    "A": {
+      "item": "tkgun:rose_alloy_cycle_battery"
+    },
+    "B": {
+      "item": "tkgun:auto_portable_launcher"
+    },
+    "C": {
+      "item": "tkgun:arcane_alloy"
+    },
+    "D": {
+      "item": "minecraft:ender_chest"
+    }
+  },
+  "result": {
+    "count": 1,
+    "item": "tkgun:mechanician_hunter_spear"
+  }
+}

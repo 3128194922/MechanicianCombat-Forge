@@ -1,6 +1,6 @@
 package com.mechaniciancombat.item;
 
-/** 隐藏的第一人称道具动画共享的客户端模式。 */
+/** Client mode shared by the hidden first-person combat-prop animatables. */
 public final class CombatPropFpaRenderState {
 	public enum Mode {
 		NONE,

@@ -3,8 +3,6 @@ package com.mechaniciancombat.net;
 import com.mechaniciancombat.TkGun;
 import net.minecraft.network.FriendlyByteBuf;
 
-
-
 /** 客户端 -> 服务端：打开机械师弹药环 UI。 */
 public record OpenAmmoStoragePayload() implements ModPacket {
 	public static final PacketType<OpenAmmoStoragePayload> ID =

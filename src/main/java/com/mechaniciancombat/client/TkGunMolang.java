@@ -4,6 +4,7 @@ import com.mechaniciancombat.TkGun;
 import com.mechaniciancombat.client.rig.BowgunRig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import software.bernie.geckolib.core.molang.MolangParser;
 
@@ -11,24 +12,59 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.function.DoubleSupplier;
 
-/** 为 tkgun rig 注册私有 Molang 变量，避免改写 GeckoLib 提供给其他模组的标准 query。 */
+/**
+ * Registers the view queries used by the upstream animations on GeckoLib
+ * 4.8.4, which predates {@code MolangQueries.Actor}.
+ */
 public final class TkGunMolang {
 	private static boolean installed;
-	private static final boolean VERBOSE = System.getProperty("tkgun.demo") != null
-			|| System.getProperty("tkgun.verbose") != null;
-	private static final Map<String, Long> PROBE_TIME = new HashMap<>();
+	private static final boolean VERBOSE =
+			System.getProperty("mechaniciancombat.demo") != null
+					|| System.getProperty("mechaniciancombat.verbose") != null;
+	private static final Map<String, Long> PROBE_TICK = new HashMap<>();
+	private static FortressBackAnimatable activeBack;
+
+	private TkGunMolang() {
+	}
+
+	public static void setActiveBack(FortressBackAnimatable back) {
+		activeBack = back;
+	}
+
+	public static void clearActiveBack() {
+		activeBack = null;
+	}
 
 	public static void install() {
 		if (installed) {
 			return;
 		}
 		installed = true;
-		MolangParser.INSTANCE.setValue("query.tkgun_head_x_rotation", probe("head_x", TkGunMolang::headXRotation));
-		MolangParser.INSTANCE.setValue("query.tkgun_body_x_rotation", probe("body_x", TkGunMolang::bodyXRotation));
-		MolangParser.INSTANCE.setValue("query.tkgun_head_y_rotation", probe("head_y", TkGunMolang::headYRotation));
-		MolangParser.INSTANCE.setValue("query.tkgun_body_y_rotation", probe("body_y", TkGunMolang::bodyYRotation));
-		installed = true;
-		TkGun.LOGGER.info("[tkgun] 已注册 rig 专用视角 Molang 变量");
+		set("query.head_x_rotation", TkGunMolang::headXRotation);
+		set("query.body_x_rotation", TkGunMolang::bodyXRotation);
+		set("query.head_y_rotation", TkGunMolang::headYRotation);
+		set("query.body_y_rotation", TkGunMolang::bodyYRotation);
+		set("query.ground_speed", TkGunMolang::groundSpeed);
+		set("query.fortress_back_pitch", TkGunMolang::fortressBackPitch);
+		set("query.fortress_back_comp_y", TkGunMolang::fortressBackCompY);
+		set("query.fortress_back_roll", TkGunMolang::fortressBackRoll);
+		set("query.fortress_back_sag", TkGunMolang::fortressBackSag);
+		set("query.fortress_back_gun_rx", TkGunMolang::fortressBackGunRx);
+		set("query.fortress_back_gun_rz", TkGunMolang::fortressBackGunRz);
+		set("query.fortress_back_lc1_rx", TkGunMolang::fortressBackLc1Rx);
+		set("query.fortress_back_lc1_rz", TkGunMolang::fortressBackLc1Rz);
+		set("query.fortress_back_lc_bend", TkGunMolang::fortressBackLcBend);
+		set("query.fortress_back_lc_sy", TkGunMolang::fortressBackLcSy);
+		set("query.fortress_back_rc1_rx", TkGunMolang::fortressBackRc1Rx);
+		set("query.fortress_back_rc1_rz", TkGunMolang::fortressBackRc1Rz);
+		set("query.fortress_back_rc_bend", TkGunMolang::fortressBackRcBend);
+		set("query.fortress_back_rc_sy", TkGunMolang::fortressBackRcSy);
+		TkGun.LOGGER.info(
+				"[mechaniciancombat] Molang 视角与 FortressBack 查询已注册（GeckoLib 4.8.4 兼容）");
+	}
+
+	private static void set(String name, DoubleSupplier supplier) {
+		MolangParser.INSTANCE.setValue(name, probe(name, supplier));
 	}
 
 	private static DoubleSupplier probe(String name, DoubleSupplier supplier) {
@@ -36,11 +72,12 @@ public final class TkGunMolang {
 			double value = supplier.getAsDouble();
 			if (VERBOSE) {
 				long now = System.currentTimeMillis();
-				Long last = PROBE_TIME.get(name);
+				Long last = PROBE_TICK.get(name);
 				if (last == null || now - last >= 1000L) {
-					PROBE_TIME.put(name, now);
-					TkGun.LOGGER.info("[tkgun] rig Molang 求值 {} = {}", name,
-							Math.round(value * 100.0D) / 100.0D);
+					PROBE_TICK.put(name, now);
+					TkGun.LOGGER.info(
+							"[mechaniciancombat] Molang query {} = {}",
+							name, Math.round(value * 100.0D) / 100.0D);
 				}
 			}
 			return value;
@@ -48,34 +85,56 @@ public final class TkGunMolang {
 	}
 
 	private static LivingEntity currentPlayer() {
-		return BowgunRig.CURRENT_PLAYER;
+		LivingEntity player = BowgunRig.CURRENT_PLAYER;
+		return player != null ? player : null;
 	}
 
 	private static float partialTick() {
-		return Minecraft.getInstance().getPartialTick();
+		Minecraft client = Minecraft.getInstance();
+		return client.getFrameTime();
+	}
+
+	private static double groundSpeed() {
+		if (activeBack != null) {
+			return activeBack.smoothedGroundSpeed();
+		}
+		LivingEntity player = currentPlayer();
+		return player == null ? 0.0D
+				: player.getDeltaMovement().horizontalDistance() * 20.0D;
 	}
 
 	private static double headXRotation() {
 		LivingEntity player = currentPlayer();
-		if (player == null) return 0.0D;
+		if (player == null) {
+			return 0.0D;
+		}
 		Minecraft client = Minecraft.getInstance();
 		if (player == client.player && GunCamera.active(client)) {
-			// The shoulder camera can be decoupled from the player's rotation.
 			return -client.gameRenderer.getMainCamera().getXRot();
 		}
-		return -Mth.rotLerp(partialTick(), player.xRotO, player.getXRot());
+		return -Mth.lerp(partialTick(), player.xRotO, player.getXRot());
 	}
 
 	private static double bodyXRotation() {
+		LivingEntity player = currentPlayer();
+		if (player != null && GunClientState.isMortar(player.getId())) {
+			return 0.0D;
+		}
+		if (player != null && player == Minecraft.getInstance().player
+				&& GunCamera.hasFocusBodyXRotation()) {
+			return GunCamera.focusBodyXRotation(partialTick());
+		}
 		return headXRotation();
 	}
 
 	private static double headYRotation() {
 		LivingEntity player = currentPlayer();
-		if (player == null || isLocalAiming(player)) {
+		if (player == null
+				|| isLocalAiming(player)
+				|| GunClientState.isMortar(player.getId())) {
 			return 0.0D;
 		}
-		return -Mth.wrapDegrees(player.yHeadRot - player.yBodyRot);
+		return -Mth.wrapDegrees(player.getYHeadRot() - player.yBodyRot);
 	}
 
 	private static double bodyYRotation() {
@@ -95,5 +154,63 @@ public final class TkGunMolang {
 		return GunClientState.focused(player.getId());
 	}
 
-	private TkGunMolang() { }
+	private static FortressBackAnimatable back() {
+		return activeBack;
+	}
+
+	private static double fortressBackPitch() {
+		return back() == null ? 0.0D : back().primaryPitchDeg();
+	}
+
+	private static double fortressBackCompY() {
+		return back() == null ? 0.0D : back().compYDeg();
+	}
+
+	private static double fortressBackRoll() {
+		return back() == null ? 0.0D : back().rollDeg();
+	}
+
+	private static double fortressBackSag() {
+		return back() == null ? 0.0D : back().sagPx();
+	}
+
+	private static double fortressBackGunRx() {
+		return back() == null ? 0.0D : back().gunRxDeg();
+	}
+
+	private static double fortressBackGunRz() {
+		return back() == null ? 0.0D : back().gunRzDeg();
+	}
+
+	private static double fortressBackLc1Rx() {
+		return back() == null ? 0.0D : back().leftChain1RxDeg();
+	}
+
+	private static double fortressBackLc1Rz() {
+		return back() == null ? 0.0D : back().leftChain1RzDeg();
+	}
+
+	private static double fortressBackLcBend() {
+		return back() == null ? 0.0D : back().leftChainBendDeg();
+	}
+
+	private static double fortressBackLcSy() {
+		return back() == null ? 1.0D : back().leftChainScaleY();
+	}
+
+	private static double fortressBackRc1Rx() {
+		return back() == null ? 0.0D : back().rightChain1RxDeg();
+	}
+
+	private static double fortressBackRc1Rz() {
+		return back() == null ? 0.0D : back().rightChain1RzDeg();
+	}
+
+	private static double fortressBackRcBend() {
+		return back() == null ? 0.0D : back().rightChainBendDeg();
+	}
+
+	private static double fortressBackRcSy() {
+		return back() == null ? 1.0D : back().rightChainScaleY();
+	}
 }

@@ -11,18 +11,16 @@ import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.util.Mth;
+import com.mojang.math.Axis;
+import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
 
 /**
- * **子弹**（`tkgun:bullet`）的渲染器：一张永远面向摄像机的贴图，逐帧翻页。
- *
- * <p>贴图 = 素材 `粒子/bullet.png`（48x144 = **3 帧 48x48**，作者那套 Bedrock 粒子就是按这个切的，
- * 见 `粒子/bullet.particle.json` 里的 flipbook：size_UV 48x48 / step_UV (0,48)）。
- * 帧率照粒子 json 的 9 fps，三帧循环。
- *
- * <p>面朝相机：直接用 {@code dispatcher.getRotation()}（就是原版粒子/名牌那套 billboard 的相机朝向），
- * 所以从任何角度看都是一颗完整的子弹，不需要模型。
+ * Renders {@code mechaniciancombat:bullet}: animated billboard projectiles for
+ * standard ammo, plus the authored 3D {@code 迫击弹} shell model aligned tip-to-tail
+ * along the parabolic trajectory for mortar shells.
  */
 public class BulletRenderer extends EntityRenderer<BulletEntity> {
 	private static final ResourceLocation TEXTURE = new ResourceLocation("tkgun", "textures/entity/bullet.png");
@@ -32,19 +30,19 @@ public class BulletRenderer extends EntityRenderer<BulletEntity> {
 			new ResourceLocation("tkgun", "textures/entity/sculk_bullet.png");
 	private static final ResourceLocation GRAPESHOT_TEXTURE =
 			new ResourceLocation("tkgun", "textures/entity/grapeshot.png");
+	private static final ResourceLocation THERMAL_WAVE_TEXTURE =
+			new ResourceLocation("tkgun", "textures/entity/thermal_wave.png");
 	private static final ResourceLocation ROSE_QUARTZ_TEXTURE =
 			new ResourceLocation("tkgun", "textures/entity/rose_quartz_bullet.png");
 	private static final ResourceLocation MORTAR_SHELL_TEXTURE =
 			new ResourceLocation("tkgun", "textures/entity/mortar_shell.png");
-	/** 贴图是一列 3 帧 */
 	private static final int FRAMES = 4;
 	private static final float FRAMES_PER_SECOND = 12.0F;
-	/** 画多大（格，1/16 格为单位的话这把枪整体比例下看着合适） */
-	/** 用户定义：2×2 方块；1 方块 = 16 像素单位，所以渲染边长是 2 格。 */
 	private static final float SIZE = 3.0F;
 
 	public BulletRenderer(EntityRendererProvider.Context context) {
 		super(context);
+		this.shadowRadius = 0.0F;
 	}
 
 	@Override
@@ -57,16 +55,22 @@ public class BulletRenderer extends EntityRenderer<BulletEntity> {
 		if (style == BulletEntity.STYLE_TRAIL) {
 			return;
 		}
+		if (style == BulletEntity.STYLE_MORTAR_SHELL) {
+			renderMortarShell(entity, tickDelta, matrices, bufferSource, light);
+			return;
+		}
+		if (style == BulletEntity.STYLE_GRAPESHOT) {
+			renderThermalWave(entity, tickDelta, matrices, bufferSource);
+			return;
+		}
 		ResourceLocation texture = switch (style) {
 			case BulletEntity.STYLE_CUTTING -> CUTTING_TEXTURE;
 			case BulletEntity.STYLE_SCULK -> SCULK_TEXTURE;
 			case BulletEntity.STYLE_GRAPESHOT -> GRAPESHOT_TEXTURE;
 			case BulletEntity.STYLE_ROSE_QUARTZ -> ROSE_QUARTZ_TEXTURE;
-			case BulletEntity.STYLE_MORTAR_SHELL -> MORTAR_SHELL_TEXTURE;
 			default -> TEXTURE;
 		};
-		int frames = style == BulletEntity.STYLE_MORTAR_SHELL ? 1
-				: style == BulletEntity.STYLE_SCULK ? 6
+		int frames = style == BulletEntity.STYLE_SCULK ? 6
 				: (style == BulletEntity.STYLE_GRAPESHOT ? 3 : FRAMES);
 		float framesPerSecond = style == BulletEntity.STYLE_SCULK ? 10.0F
 				: (style == BulletEntity.STYLE_GRAPESHOT
@@ -77,14 +81,12 @@ public class BulletRenderer extends EntityRenderer<BulletEntity> {
 		int frame = ((int) (seconds * framesPerSecond)) % frames;
 		float v0 = frame / (float) frames;
 		float v1 = (frame + 1) / (float) frames;
-		float renderSize = style == BulletEntity.STYLE_GRAPESHOT ? 1.0F
-				: style == BulletEntity.STYLE_MORTAR_SHELL ? 1.5F : SIZE;
+		float renderSize = style == BulletEntity.STYLE_GRAPESHOT ? 1.0F : SIZE;
 		float half = renderSize / 2.0F;
 
 		matrices.pushPose();
-		// 面向摄像机（和原版名牌/粒子一致的做法）
 		PoseStack.Pose entry = matrices.last();
-		entry.pose().rotate(this.entityRenderDispatcher.cameraOrientation());
+		entry.pose().rotate(net.minecraft.client.Minecraft.getInstance().gameRenderer.getMainCamera().rotation());
 		Matrix4f m = entry.pose();
 		VertexConsumer vc = bufferSource.getBuffer(RenderType.entityTranslucentEmissive(texture));
 		vc.vertex(m, -half, -half, 0.0F).color(255, 255, 255, 255).uv(0.0F, v1)
@@ -102,8 +104,318 @@ public class BulletRenderer extends EntityRenderer<BulletEntity> {
 		matrices.popPose();
 	}
 
+	/**
+	 * Renders the authored 2-cube mortar shell model ({@code down} tail at -Y,
+	 * {@code top} tip at +Y) aligned head-to-tail along the parabolic velocity.
+	 */
+	private static void renderMortarShell(BulletEntity entity, float tickDelta,
+										  PoseStack matrices,
+										  MultiBufferSource bufferSource,
+										  int light) {
+		Vec3 dir = entity.mortarTangent(tickDelta);
+		Quaternionf rotation = new Quaternionf().rotateTo(
+				new Vector3f(0.0F, 1.0F, 0.0F),
+				new Vector3f((float) dir.x, (float) dir.y, (float) dir.z));
+
+		matrices.pushPose();
+		matrices.mulPose(rotation);
+		PoseStack.Pose entry = matrices.last();
+		VertexConsumer vc = bufferSource.getBuffer(
+				RenderType.entityCutoutNoCull(MORTAR_SHELL_TEXTURE));
+		float inv64 = 1.0F / 64.0F;
+		float halfW = 1.5F / 16.0F;
+
+		// Cube "down": from (6.5, 0, 6.5) to (9.5, 6, 9.5) centered at (8, 4, 8)
+		float downY0 = -4.0F / 16.0F;
+		float downY1 = 2.0F / 16.0F;
+		drawBox(entry, vc, -halfW, downY0, -halfW, halfW, downY1, halfW,
+				1.0F * inv64, 47.0F * inv64, 4.0F * inv64, 53.0F * inv64,
+				1.0F * inv64, 44.0F * inv64, 4.0F * inv64, 47.0F * inv64,
+				1.0F * inv64, 47.0F * inv64, 4.0F * inv64, 50.0F * inv64,
+				true, true, light);
+
+		// Cube "top": from (6.5, 6, 6.5) to (9.5, 8, 9.5) centered at (8, 4, 8)
+		float topY0 = 2.0F / 16.0F;
+		float topY1 = 4.0F / 16.0F;
+		drawBox(entry, vc, -halfW, topY0, -halfW, halfW, topY1, halfW,
+				1.0F * inv64, 44.0F * inv64, 4.0F * inv64, 46.0F * inv64,
+				1.0F * inv64, 44.0F * inv64, 4.0F * inv64, 47.0F * inv64,
+				0.0F, 0.0F, 0.0F, 0.0F,
+				true, false, light);
+		matrices.popPose();
+	}
+
+	/**
+	 * Renders the authored 3D {@code 电浆弹.bbmodel} plasma-wave projectile
+	 * ({@code shot-sheet.png}, 96x384 = 4 animated 96x96 frames at 12 FPS, uv 96x96):
+	 * nose aligned along {@code forward}, level horizontal wings + vertical 3D core
+	 * &amp; fins + rear cross-section caps, unshaded emissive with no shadows,
+	 * fading smoothly to transparent in the tail.
+	 */
+	private static void renderThermalWave(BulletEntity entity, float tickDelta,
+										  PoseStack matrices,
+										  MultiBufferSource bufferSource) {
+		float alpha = entity.thermalWaveAlpha(tickDelta);
+		int alphaByte = Math.round(alpha * 255.0F);
+		if (alphaByte <= 2) {
+			return;
+		}
+		Vec3 fwd = entity.thermalWaveDirection(tickDelta);
+		Vec3 ref = Math.abs(fwd.y) > 0.98D
+				? new Vec3(1.0D, 0.0D, 0.0D) : new Vec3(0.0D, 1.0D, 0.0D);
+		Vec3 right = fwd.cross(ref).normalize();
+		Vec3 up = right.cross(fwd).normalize();
+
+		// Local -Z -> forward, +X -> right, +Y -> up (pure right-handed rotation).
+		Matrix4f basis = new Matrix4f(
+				(float) right.x, (float) right.y, (float) right.z, 0.0F,
+				(float) up.x, (float) up.y, (float) up.z, 0.0F,
+				(float) -fwd.x, (float) -fwd.y, (float) -fwd.z, 0.0F,
+				0.0F, 0.0F, 0.0F, 1.0F);
+		Quaternionf orient = basis.getNormalizedRotation(new Quaternionf());
+
+		// 12 FPS across the 4 stacked 96x96 frames in shot-sheet.png (96x384).
+		float seconds = (entity.age() + tickDelta) / 20.0F;
+		int frame = ((int) Math.floor(seconds * 12.0F)) & 3;
+		int fullBright = LightTexture.FULL_BRIGHT;
+		float px = 1.0F / 16.0F;
+		// Pivot at symmetric nose centerline (0, 0, -8).
+		float ox = 0.0F;
+		float oy = 0.0F;
+		float oz = -8.0F;
+
+		matrices.pushPose();
+		matrices.mulPose(orient);
+		PoseStack.Pose entry = matrices.last();
+		// RenderLayer.getEntityTranslucentEmissive already uses DISABLE_CULLING, so
+		// single-sided wing/cap quads remain visible from both sides without double-blending.
+		VertexConsumer vc = bufferSource.getBuffer(
+				RenderType.entityTranslucentEmissive(THERMAL_WAVE_TEXTURE, false));
+
+		// Cube 1: right flat wing plane from [3, 0, -8] to [35, 0, 32], up face only
+		float wz0 = (-8.0F - oz) * px, wz1 = (32.0F - oz) * px;
+		float wy = (0.0F - oy) * px;
+		thermalQuad(entry, vc,
+				(3.0F - ox) * px, wy, wz0,
+				(35.0F - ox) * px, wy, wz0,
+				(35.0F - ox) * px, wy, wz1,
+				(3.0F - ox) * px, wy, wz1,
+				57.0F, 8.0F, 17.0F, 40.0F, true, frame, 0.0F, 1.0F, 0.0F, fullBright, alphaByte);
+
+		// Cube 2: left flat wing plane from [-35, 0, -8] to [-3, 0, 32], up face only
+		thermalQuad(entry, vc,
+				(-35.0F - ox) * px, wy, wz0,
+				(-3.0F - ox) * px, wy, wz0,
+				(-3.0F - ox) * px, wy, wz1,
+				(-35.0F - ox) * px, wy, wz1,
+				57.0F, 56.0F, 17.0F, 88.0F, true, frame, 0.0F, 1.0F, 0.0F, fullBright, alphaByte);
+
+		// Cube 3: top vertical fin, from [4.5, 0, -8] to [9.5, 3, 32], origin [1.5, 0, 0], rotZ +90°
+		renderPlasmaRotatedBox(matrices, vc, ox, oy, oz, px,
+				4.5F, 0.0F, -8.0F, 9.5F, 3.0F, 32.0F,
+				1.5F, 0.0F, 0.0F, 90.0F,
+				59.0F, 56.0F, 56.0F, 40.0F, true,
+				17.0F, 52.0F, 57.0F, 51.0F, false,
+				57.0F, 40.0F, 17.0F, 41.0F, false,
+				57.0F, 45.0F, 17.0F, 40.0F, true,
+				17.0F, 45.0F, 57.0F, 40.0F, true,
+				frame, fullBright, alphaByte);
+
+		// Cube 4: central 6x6x40 core, from [-2, -2, -8] to [4, 4, 32], origin [1, 0, 0], rotZ +90°
+		renderPlasmaRotatedBox(matrices, vc, ox, oy, oz, px,
+				-2.0F, -2.0F, -8.0F, 4.0F, 4.0F, 32.0F,
+				1.0F, 0.0F, 0.0F, 90.0F,
+				59.0F, 56.0F, 56.0F, 40.0F, true,
+				17.0F, 45.0F, 57.0F, 51.0F, false,
+				57.0F, 45.0F, 17.0F, 51.0F, false,
+				57.0F, 51.0F, 17.0F, 45.0F, true,
+				17.0F, 51.0F, 57.0F, 45.0F, true,
+				frame, fullBright, alphaByte);
+
+		// Cube 5: bottom vertical fin, from [6.5, -13, -8] to [11.5, -10, 32], origin [1.5, -13, 0], rotZ +90°
+		renderPlasmaRotatedBox(matrices, vc, ox, oy, oz, px,
+				6.5F, -13.0F, -8.0F, 11.5F, -10.0F, 32.0F,
+				1.5F, -13.0F, 0.0F, 90.0F,
+				59.0F, 56.0F, 56.0F, 40.0F, true,
+				17.0F, 55.0F, 57.0F, 56.0F, false,
+				57.0F, 52.0F, 17.0F, 51.0F, false,
+				57.0F, 56.0F, 17.0F, 51.0F, true,
+				17.0F, 56.0F, 57.0F, 51.0F, true,
+				frame, fullBright, alphaByte);
+
+		// Cube 6: rear vertical cap, from [-6.5, 0, 18] to [9.5, 3, 18], origin [1.5, 0, -14], rotZ +90°
+		renderPlasmaRearCap(matrices, vc, ox, oy, oz, px,
+				-6.5F, 0.0F, 9.5F, 3.0F, 18.0F,
+				1.5F, 0.0F, -14.0F, 90.0F,
+				55.0F, 43.0F, 58.0F, 38.0F, true,
+				frame, fullBright, alphaByte);
+
+		// Cube 7: rear core cap, from [-1, -1, 18] to [5, 5, 18], origin [2, 0, -14], rotZ +90°
+		renderPlasmaRearCap(matrices, vc, ox, oy, oz, px,
+				-1.0F, -1.0F, 5.0F, 5.0F, 18.0F,
+				2.0F, 0.0F, -14.0F, 90.0F,
+				55.0F, 43.0F, 58.0F, 38.0F, true,
+				frame, fullBright, alphaByte);
+
+		matrices.popPose();
+	}
+
+	private static void renderPlasmaRotatedBox(PoseStack matrices, VertexConsumer vc,
+											   float ox, float oy, float oz, float px,
+											   float fx, float fy, float fz,
+											   float tx, float ty, float tz,
+											   float cx, float cy, float cz, float rotZDeg,
+											   float nUa, float nVa, float nUb, float nVb, boolean nRot,
+											   float eUa, float eVa, float eUb, float eVb, boolean eRot,
+											   float wUa, float wVa, float wUb, float wVb, boolean wRot,
+											   float uUa, float uVa, float uUb, float uVb, boolean uRot,
+											   float dUa, float dVa, float dUb, float dVb, boolean dRot,
+											   int frame, int light, int alpha) {
+		matrices.pushPose();
+		matrices.translate((cx - ox) * px, (cy - oy) * px, (cz - oz) * px);
+		if (rotZDeg != 0.0F) {
+			matrices.mulPose(Axis.ZP.rotationDegrees(rotZDeg));
+		}
+		matrices.translate(-cx * px, -cy * px, -cz * px);
+		PoseStack.Pose entry = matrices.last();
+
+		float x0 = fx * px, x1 = tx * px;
+		float y0 = fy * px, y1 = ty * px;
+		float z0 = fz * px, z1 = tz * px;
+		// north (-Z)
+		thermalQuad(entry, vc,
+				x1, y1, z0, x0, y1, z0, x0, y0, z0, x1, y0, z0,
+				nUa, nVa, nUb, nVb, nRot, frame, 0.0F, 0.0F, -1.0F, light, alpha);
+		// east (+X)
+		thermalQuad(entry, vc,
+				x1, y1, z1, x1, y1, z0, x1, y0, z0, x1, y0, z1,
+				eUa, eVa, eUb, eVb, eRot, frame, 1.0F, 0.0F, 0.0F, light, alpha);
+		// west (-X)
+		thermalQuad(entry, vc,
+				x0, y1, z0, x0, y1, z1, x0, y0, z1, x0, y0, z0,
+				wUa, wVa, wUb, wVb, wRot, frame, -1.0F, 0.0F, 0.0F, light, alpha);
+		// up (+Y)
+		thermalQuad(entry, vc,
+				x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1,
+				uUa, uVa, uUb, uVb, uRot, frame, 0.0F, 1.0F, 0.0F, light, alpha);
+		// down (-Y)
+		thermalQuad(entry, vc,
+				x0, y0, z1, x1, y0, z1, x1, y0, z0, x0, y0, z0,
+				dUa, dVa, dUb, dVb, dRot, frame, 0.0F, -1.0F, 0.0F, light, alpha);
+		matrices.popPose();
+	}
+
+	private static void renderPlasmaRearCap(PoseStack matrices, VertexConsumer vc,
+											float ox, float oy, float oz, float px,
+											float fx, float fy, float tx, float ty, float z,
+											float cx, float cy, float cz, float rotZDeg,
+											float ua, float va, float ub, float vb, boolean rot90,
+											int frame, int light, int alpha) {
+		matrices.pushPose();
+		matrices.translate((cx - ox) * px, (cy - oy) * px, (cz - oz) * px);
+		if (rotZDeg != 0.0F) {
+			matrices.mulPose(Axis.ZP.rotationDegrees(rotZDeg));
+		}
+		matrices.translate(-cx * px, -cy * px, -cz * px);
+		PoseStack.Pose entry = matrices.last();
+
+		float x0 = fx * px, x1 = tx * px;
+		float y0 = fy * px, y1 = ty * px;
+		float zPos = z * px;
+		// south (+Z)
+		thermalQuad(entry, vc,
+				x0, y1, zPos, x1, y1, zPos, x1, y0, zPos, x0, y0, zPos,
+				ua, va, ub, vb, rot90, frame, 0.0F, 0.0F, 1.0F, light, alpha);
+		matrices.popPose();
+	}
+
+	private static void thermalQuad(PoseStack.Pose entry, VertexConsumer vc,
+									float x0, float y0, float z0,
+									float x1, float y1, float z1,
+									float x2, float y2, float z2,
+									float x3, float y3, float z3,
+									float ua, float va, float ub, float vb,
+									boolean rot90, int frame,
+									float nx, float ny, float nz,
+									int light, int alpha) {
+		float uA = ua / 96.0F;
+		float uB = ub / 96.0F;
+		float vA = (frame + va / 96.0F) / 4.0F;
+		float vB = (frame + vb / 96.0F) / 4.0F;
+		float cu0, cv0, cu1, cv1, cu2, cv2, cu3, cv3;
+		if (rot90) {
+			cu0 = uA; cv0 = vB;
+			cu1 = uA; cv1 = vA;
+			cu2 = uB; cv2 = vA;
+			cu3 = uB; cv3 = vB;
+		} else {
+			cu0 = uA; cv0 = vA;
+			cu1 = uB; cv1 = vA;
+			cu2 = uB; cv2 = vB;
+			cu3 = uA; cv3 = vB;
+		}
+		// Use fixed view-space unshaded normal (0, 1, 0) instead of transformed
+		// face normals so vanilla emissive directional shading never darkens the
+		// underside or side faces of the energy wave.
+		vc.vertex(entry.pose(), x0, y0, z0).color(255, 255, 255, alpha).uv(cu0, cv0)
+				.overlayCoords(OverlayTexture.NO_OVERLAY).uv2(light).normal(0.0F, 1.0F, 0.0F).endVertex();
+		vc.vertex(entry.pose(), x1, y1, z1).color(255, 255, 255, alpha).uv(cu1, cv1)
+				.overlayCoords(OverlayTexture.NO_OVERLAY).uv2(light).normal(0.0F, 1.0F, 0.0F).endVertex();
+		vc.vertex(entry.pose(), x2, y2, z2).color(255, 255, 255, alpha).uv(cu2, cv2)
+				.overlayCoords(OverlayTexture.NO_OVERLAY).uv2(light).normal(0.0F, 1.0F, 0.0F).endVertex();
+		vc.vertex(entry.pose(), x3, y3, z3).color(255, 255, 255, alpha).uv(cu3, cv3)
+				.overlayCoords(OverlayTexture.NO_OVERLAY).uv2(light).normal(0.0F, 1.0F, 0.0F).endVertex();
+	}
+
+	private static void drawBox(PoseStack.Pose entry, VertexConsumer vc,
+								float x0, float y0, float z0,
+								float x1, float y1, float z1,
+								float su0, float sv0, float su1, float sv1,
+								float uu0, float uv0, float uu1, float uv1,
+								float du0, float dv0, float du1, float dv1,
+								boolean drawUp, boolean drawDown, int light) {
+		// North (-Z)
+		quad(entry, vc, x1, y1, z0, x0, y1, z0, x0, y0, z0, x1, y0, z0,
+				su0, sv0, su1, sv1, 0.0F, 0.0F, -1.0F, light);
+		// South (+Z)
+		quad(entry, vc, x0, y1, z1, x1, y1, z1, x1, y0, z1, x0, y0, z1,
+				su0, sv0, su1, sv1, 0.0F, 0.0F, 1.0F, light);
+		// West (-X)
+		quad(entry, vc, x0, y1, z0, x0, y1, z1, x0, y0, z1, x0, y0, z0,
+				su0, sv0, su1, sv1, -1.0F, 0.0F, 0.0F, light);
+		// East (+X)
+		quad(entry, vc, x1, y1, z1, x1, y1, z0, x1, y0, z0, x1, y0, z1,
+				su0, sv0, su1, sv1, 1.0F, 0.0F, 0.0F, light);
+		if (drawUp) {
+			quad(entry, vc, x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1,
+					uu0, uv0, uu1, uv1, 0.0F, 1.0F, 0.0F, light);
+		}
+		if (drawDown) {
+			quad(entry, vc, x0, y0, z1, x1, y0, z1, x1, y0, z0, x0, y0, z0,
+					du0, dv0, du1, dv1, 0.0F, -1.0F, 0.0F, light);
+		}
+	}
+
+	private static void quad(PoseStack.Pose entry, VertexConsumer vc,
+							 float x0, float y0, float z0,
+							 float x1, float y1, float z1,
+							 float x2, float y2, float z2,
+							 float x3, float y3, float z3,
+							 float u0, float v0, float u1, float v1,
+							 float nx, float ny, float nz, int light) {
+		vc.vertex(entry.pose(), x0, y0, z0).color(255, 255, 255, 255).uv(u0, v0)
+				.overlayCoords(OverlayTexture.NO_OVERLAY).uv2(light).normal(entry.normal(), nx, ny, nz).endVertex();
+		vc.vertex(entry.pose(), x1, y1, z1).color(255, 255, 255, 255).uv(u1, v0)
+				.overlayCoords(OverlayTexture.NO_OVERLAY).uv2(light).normal(entry.normal(), nx, ny, nz).endVertex();
+		vc.vertex(entry.pose(), x2, y2, z2).color(255, 255, 255, 255).uv(u1, v1)
+				.overlayCoords(OverlayTexture.NO_OVERLAY).uv2(light).normal(entry.normal(), nx, ny, nz).endVertex();
+		vc.vertex(entry.pose(), x3, y3, z3).color(255, 255, 255, 255).uv(u0, v1)
+				.overlayCoords(OverlayTexture.NO_OVERLAY).uv2(light).normal(entry.normal(), nx, ny, nz).endVertex();
+	}
+
 	@Override
 	public ResourceLocation getTextureLocation(BulletEntity entity) {
-		return TEXTURE;
+		return entity.bulletStyle() == BulletEntity.STYLE_MORTAR_SHELL
+				? MORTAR_SHELL_TEXTURE : TEXTURE;
 	}
 }

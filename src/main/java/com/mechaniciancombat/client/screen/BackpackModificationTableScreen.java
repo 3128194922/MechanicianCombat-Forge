@@ -6,6 +6,7 @@ import com.mechaniciancombat.screen.BackpackModificationTableScreenHandler;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.MenuScreens;
+import com.mechaniciancombat.client.ClientNetwork;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
@@ -42,10 +43,10 @@ public final class BackpackModificationTableScreen
 	private static final float FIXED_PITCH = 22.5F;
 
 	public BackpackModificationTableScreen(
-			BackpackModificationTableScreenHandler handler,
+			BackpackModificationTableScreenHandler menu,
 			Inventory inventory,
 			Component title) {
-		super(handler, inventory, title);
+		super(menu, inventory, title);
 		imageWidth = 176;
 		imageHeight = 166;
 	}
@@ -63,10 +64,6 @@ public final class BackpackModificationTableScreen
 			mouseDragged(mouseX, mouseY, 0, 0.0D, 0.0D);
 			mouseReleased(mouseX, mouseY, 0);
 		}
-		com.mechaniciancombat.TkGun.LOGGER.info(
-				"[tkgun-table-ui] click slot={} handled={} cursor={}x{} target={}x{}",
-				menuSlot, handled, itemName(menu.getCarried()), menu.getCarried().getCount(),
-				itemName(slot.getItem()), slot.getItem().getCount());
 		return handled;
 	}
 
@@ -79,15 +76,29 @@ public final class BackpackModificationTableScreen
 		return menu.getCarried().copy();
 	}
 
-	private static String itemName(ItemStack stack) {
-		return stack.isEmpty() ? "empty"
-				: net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
-	}
-
 	@Override
 	public void render(GuiGraphics context, int mouseX, int mouseY, float delta) {
 		super.render(context, mouseX, mouseY, delta);
 		renderTooltip(context, mouseX, mouseY);
+		com.mechaniciancombat.client.ModGuiFadeOverlay.render(this, context);
+	}
+
+	@Override
+	public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+		if (minecraft != null && minecraft.player != null
+				&& com.mechaniciancombat.client.ArmorDressingClientState
+						.mounted(minecraft.player.getId())) {
+			if (com.mechaniciancombat.client.TkGunClient.matchesInventoryKey(
+					minecraft, keyCode, scanCode)) {
+				com.mechaniciancombat.client.TkGunClient
+						.suppressMountedStationUiKey(0);
+				ClientNetwork.send(
+						new com.mechaniciancombat.net.ArmorDressingInteractPayload(
+								menu.pos(), 0));
+				return true;
+			}
+		}
+		return super.keyPressed(keyCode, scanCode, modifiers);
 	}
 
 	@Override
@@ -123,8 +134,6 @@ public final class BackpackModificationTableScreen
 					leftPos + PREVIEW_CENTER_X + BACKPACK_OFFSET_X,
 					topPos + PREVIEW_Y + PREVIEW_HEIGHT / 2.0F
 							+ BACKPACK_OFFSET_Y,
-					// 1.20.1 GUI 正交投影为 near=1000 / far=21000，模型视图再平移 -11000，
-					// 因此这里的 z 只要不接近 0 就落在可见区间内（120 → 深度约 11120）。
 					120.0D);
 			matrices.scale(BACKPACK_SCALE, BACKPACK_SCALE, BACKPACK_SCALE);
 			// The authored GUI orientation is upside down for this item renderer.
@@ -133,12 +142,16 @@ public final class BackpackModificationTableScreen
 					(float) Math.toRadians(FIXED_PITCH),
 					(float) Math.toRadians(FIXED_YAW),
 					0.0F));
-			CombatBackpackGeoRenderer.getPreview().renderMaintenancePreview(
-					stack,
-					matrices,
-					context.bufferSource(),
-					0x00F000F0,
-					OverlayTexture.NO_OVERLAY);
+			CombatBackpackGeoRenderer renderer =
+					CombatBackpackGeoRenderer.getForStack(stack);
+			if (renderer != null) {
+				renderer.renderMaintenancePreview(
+						stack,
+						matrices,
+						context.bufferSource(),
+						0x00F000F0,
+						OverlayTexture.NO_OVERLAY);
+			}
 		} finally {
 			matrices.popPose();
 		}
@@ -186,7 +199,7 @@ public final class BackpackModificationTableScreen
 			register.invoke(null, BackpackModificationTableScreenHandler.TYPE, provider);
 		} catch (Throwable error) {
 			com.mechaniciancombat.TkGun.LOGGER.error(
-					"[tkgun] Unable to register backpack modification table screen", error);
+					"[mechaniciancombat] Unable to register backpack modification table screen", error);
 		}
 	}
 }

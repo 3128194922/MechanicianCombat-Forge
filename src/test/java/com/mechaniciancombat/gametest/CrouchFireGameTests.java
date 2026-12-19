@@ -1,6 +1,5 @@
 package com.mechaniciancombat.gametest;
 
-import com.mojang.authlib.GameProfile;
 import com.mechaniciancombat.TkGun;
 import com.mechaniciancombat.TkGunServer;
 import com.mechaniciancombat.registry.ModRegistries;
@@ -10,11 +9,8 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraftforge.common.util.FakePlayer;
-import net.minecraftforge.common.util.FakePlayerFactory;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
-
-import java.util.UUID;
 
 /**
  * 蹲射（专注）开火的**服务端运行时**契约。
@@ -31,8 +27,7 @@ import java.util.UUID;
 public final class CrouchFireGameTests {
 
 	private static FakePlayer gunner(GameTestHelper helper, String name) {
-		FakePlayer player = FakePlayerFactory.get(helper.getLevel(),
-				new GameProfile(UUID.randomUUID(), name));
+		FakePlayer player = GameTestFixtures.player(helper, name);
 		ItemStack gun = new ItemStack(ModRegistries.BOWGUN.get());
 		// 装满弹仓，避免测试被"空弹匣"提前打断。
 		NonNullList<ItemStack> ring = NonNullList.withSize(
@@ -40,7 +35,7 @@ public final class CrouchFireGameTests {
 		ring.set(0, new ItemStack(TkGunServer.BOLT, 64));
 		com.mechaniciancombat.item.GunAmmoData.save(gun, ring, 0,
 				helper.getLevel().registryAccess());
-		player.setItemInHand(InteractionHand.MAIN_HAND, gun);
+		GameTestFixtures.holdHeavyGun(player, gun);
 		return player;
 	}
 
@@ -118,7 +113,9 @@ public final class CrouchFireGameTests {
 		st.heat = 0.0F;
 		st.reloadUntil = 0;
 		// 腰射要先"举枪"（服务端用 isUsingItem 权威判定）。
-		player.startUsingItem(InteractionHand.MAIN_HAND);
+		GameTestFixtures.completeHipAimRaise(player);
+		st.lastFireTick = -1L;
+		st.lastShotAt = -1L;
 
 		TkGunServer.tryFire(player, false);
 
@@ -140,7 +137,7 @@ public final class CrouchFireGameTests {
 
 		// 换成空手：即使 deployed 还残留，客户端也必须收到 focus=false
 		// （否则人已经收枪，模型还在播蹲射）。
-		player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+		player.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
 		helper.assertTrue(!(st.deployed && TkGun.holdingGun(player)),
 				"an empty hand must force focus=false even if deployed is stale");
 		helper.succeed();

@@ -1,33 +1,41 @@
 package com.mechaniciancombat.client;
 
-import net.minecraft.client.multiplayer.ClientLevel;
+import com.mechaniciancombat.client.rig.BowgunRigRenderer;
+import com.mechaniciancombat.client.rig.BowgunRigClient;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.particle.ParticleProvider;
 import net.minecraft.client.particle.ParticleRenderType;
-import net.minecraft.client.particle.SpriteSet;
 import net.minecraft.client.particle.TextureSheetParticle;
+import net.minecraft.client.particle.SpriteSet;
 import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.core.particles.SimpleParticleType;
+import net.minecraft.world.phys.Vec3;
 
-/**
- * 枢德之裁近战技能火花（对应上游 `SkillSparkParticle`）。
- *
- * <p>作者素材是 **5 帧、18 FPS** 的翻页图（`skill_spark_0..4.png`），
- * 在 `ATK_3_hold`(0.5s) 与 `ATK_hold_over`(1.0s) 的粒子关键帧上触发。
- * 生命 10 tick，全程不透明、不受重力，全亮渲染（近战火花不该被世界光照压暗）。
- */
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/** Generic skill spark fallback, five frames at the authored 18 FPS. */
 public final class SkillSparkParticle extends TextureSheetParticle {
 	private static final int FRAME_COUNT = 5;
+	private static final int FRAMES_PER_SECOND = 18;
 	private static final int LIFETIME = 10;
-	/** 素材是 18 FPS 的翻页图；MC 的 age 是 20 tick/s，所以按比例换算。 */
-	private static final int FRAME_RATE = 18;
+	private static volatile SpriteSet activeProvider;
+	private static final Map<Integer, SkillSparkParticle> ACTIVE =
+			new ConcurrentHashMap<>();
 
 	private final SpriteSet provider;
+	private int attachedEntityId = -1;
+	private String attachedLocator = "aim";
+	private String ownerAnimation;
 
-	private SkillSparkParticle(ClientLevel level, double x, double y, double z, SpriteSet provider) {
-		super(level, x, y, z);
+	private SkillSparkParticle(ClientLevel world, double x, double y,
+			double z, SpriteSet provider) {
+		super(world, x, y, z);
 		this.provider = provider;
 		this.lifetime = LIFETIME;
-		this.quadSize = 0.9F;
+		this.quadSize = 3.0F;
 		this.xd = 0.0D;
 		this.yd = 0.0D;
 		this.zd = 0.0D;
@@ -37,15 +45,43 @@ public final class SkillSparkParticle extends TextureSheetParticle {
 	}
 
 	private void updateSprite() {
-		// 用真实 age 选帧：`get(frame, FRAME_COUNT)` 会把最后一帧夹到倒数第二帧。
-		int frame = Math.min(FRAME_COUNT - 1, this.age * FRAME_RATE / 20);
+		// The source flipbook is authored at 18 FPS. Use the real age so the
+		// last frame is selected; getSprite(frame, FRAME_COUNT) would cap at
+		// frameCount - 2.
+		int frame = Math.min(FRAME_COUNT - 1,
+				this.age * FRAMES_PER_SECOND / 20);
 		this.setSprite(this.provider.get(frame, FRAME_COUNT - 1));
 	}
 
 	@Override
 	public void tick() {
+		String currentAnimation = BowgunRigClient.activeAnimation(
+				attachedEntityId);
+		if (ownerAnimation != null && !ownerAnimation.equals(currentAnimation)) {
+			// Network state and the GeckoLib controller update one tick apart.
+			// Keep two ticks for the authored special clip to become active.
+			if (this.age >= 2) {
+				remove();
+				ACTIVE.remove(attachedEntityId, this);
+				return;
+			}
+		}
+		if (attachedEntityId >= 0) {
+			Vec3 locator = switch (attachedLocator) {
+				case "aim" -> BowgunRigRenderer.aimPosition(attachedEntityId);
+				case "effects" -> BowgunRigRenderer.effectsPosition(
+						attachedEntityId);
+				default -> BowgunRigRenderer.locatorPosition(attachedEntityId);
+			};
+			if (locator != null) {
+				setPos(locator.x, locator.y, locator.z);
+			}
+		}
 		super.tick();
 		updateSprite();
+		if (this.removed && attachedEntityId >= 0) {
+			ACTIVE.remove(attachedEntityId, this);
+		}
 	}
 
 	@Override
@@ -54,22 +90,41 @@ public final class SkillSparkParticle extends TextureSheetParticle {
 	}
 
 	@Override
-	protected int getLightColor(float partialTick) {
+	protected int getLightColor(float tickDelta) {
 		return LightTexture.FULL_BRIGHT;
 	}
 
-	public static final class Factory implements ParticleProvider<SimpleParticleType> {
-		private final SpriteSet sprites;
-
-		public Factory(SpriteSet sprites) {
-			this.sprites = sprites;
+	public record Factory(SpriteSet provider)
+			implements ParticleProvider<SimpleParticleType> {
+		public Factory {
+			activeProvider = provider;
 		}
 
 		@Override
-		public SkillSparkParticle createParticle(SimpleParticleType type, ClientLevel level,
-												 double x, double y, double z,
-												 double dx, double dy, double dz) {
-			return new SkillSparkParticle(level, x, y, z, this.sprites);
+		public SkillSparkParticle createParticle(SimpleParticleType type,
+				ClientLevel world, double x, double y, double z,
+				double vx, double vy, double vz) {
+			return new SkillSparkParticle(
+					world, x, y, z, this.provider);
 		}
 	}
+
+	public static boolean spawnAttached(Entity entity, Vec3 position,
+			String locator, String ownerAnimation) {
+		Minecraft client = Minecraft.getInstance();
+		if (entity == null || position == null || client.level == null) {
+			return false;
+		}
+		return SkillSparkClientState.spawn(
+				entity, position, locator, ownerAnimation);
+	}
+
+	public static void clearForEntity(int entityId) {
+		SkillSparkClientState.clearForEntity(entityId);
+		SkillSparkParticle previous = ACTIVE.remove(entityId);
+		if (previous != null) {
+			previous.remove();
+		}
+	}
+
 }

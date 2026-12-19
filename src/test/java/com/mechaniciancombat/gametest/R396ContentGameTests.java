@@ -23,25 +23,25 @@ import java.util.UUID;
 public final class R396ContentGameTests {
     @GameTest(template = "empty", timeoutTicks = 20)
     public static void slidingFocusRetainsAndDecaysInertia(GameTestHelper helper) throws Exception {
-        var player = net.minecraftforge.common.util.FakePlayerFactory.get(helper.getLevel(),
-                new com.mojang.authlib.GameProfile(UUID.randomUUID(), "slide_focus_inertia"));
-        player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND,
+        var player = GameTestFixtures.player(helper, "slide_focus_inertia");
+        GameTestFixtures.holdHeavyGun(player,
                 new net.minecraft.world.item.ItemStack(ModRegistries.BOWGUN.get()));
+        player.setOnGround(true);
         var state = com.mechaniciancombat.TkGunServer.state(player);
         long now = helper.getLevel().getGameTime();
         state.state = com.mechaniciancombat.TkGun.State.SLIDE;
         state.slideUntil = now + 10;
         state.slideDirX = 1;
         state.slideDirZ = 0;
-        player.setDeltaMovement(0, 0.2, 0);
+        player.setDeltaMovement(0.3D, 0.2D, 0);
         com.mechaniciancombat.TkGunServer.startSlideBrace(player);
-        helper.assertTrue(Math.abs(player.getDeltaMovement().x - 0.18) < 1.0E-6,
+        helper.assertTrue(Math.abs(player.getDeltaMovement().x - 0.3D) < 1.0E-6,
                 "sliding focus must initially preserve forward inertia");
-        var tick = com.mechaniciancombat.TkGunServer.class.getDeclaredMethod("tickSlideFocusInertia",
+        var tick = com.mechaniciancombat.TkGunServer.class.getDeclaredMethod("tickSlideFastFocusInertia",
                 net.minecraft.server.level.ServerPlayer.class, com.mechaniciancombat.TkGunServer.PState.class, long.class);
         tick.setAccessible(true);
         tick.invoke(null, player, state, now + 3);
-        helper.assertTrue(Math.abs(player.getDeltaMovement().x - 0.18 * 4.0 / 7.0) < 1.0E-6
+        helper.assertTrue(Math.abs(player.getDeltaMovement().x - 0.3D * 0.7D) < 1.0E-6
                         && Math.abs(player.getDeltaMovement().y - 0.2) < 1.0E-6,
                 "sliding focus inertia must decay while preserving vertical velocity");
         state.state = com.mechaniciancombat.TkGun.State.IDLE;
@@ -53,49 +53,65 @@ public final class R396ContentGameTests {
     }
     @GameTest(template = "empty", timeoutTicks = 20)
     public static void combatRollCooldownDoesNotTriggerFallback(GameTestHelper helper) throws Exception {
-        var player = net.minecraftforge.common.util.FakePlayerFactory.get(helper.getLevel(),
-                new com.mojang.authlib.GameProfile(UUID.randomUUID(), "roll_cooldown"));
-        player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND,
+        var player = GameTestFixtures.player(helper, "roll_cooldown");
+        GameTestFixtures.holdHeavyGun(player,
                 new net.minecraft.world.item.ItemStack(ModRegistries.BOWGUN.get()));
         var state = com.mechaniciancombat.TkGunServer.state(player);
-        var input = com.mechaniciancombat.TkGunServer.class.getDeclaredMethod("handleRollInput",
-                net.minecraft.server.level.ServerPlayer.class, com.mechaniciancombat.net.GunRollPayload.class, boolean.class);
-        input.setAccessible(true);
-        var request = new com.mechaniciancombat.net.GunRollPayload(0, 0, 0);
+        var request = new com.mechaniciancombat.net.GunRollPayload(
+                0.0F, 0.0F, false, false);
+        long now = helper.getLevel().getGameTime();
         var before = player.getDeltaMovement();
-        input.invoke(null, player, request, true);
+        state.fallbackRollReadyAt = now + 80;
+        helper.assertTrue(com.mechaniciancombat.net.ModNetwork.dispatchServerForTest(
+                        com.mechaniciancombat.net.GunRollPayload.ID, request, player),
+                "roll receiver must be registered");
         helper.assertTrue(state.state == com.mechaniciancombat.TkGun.State.IDLE
                         && state.dashUntil == 0 && player.getDeltaMovement().equals(before),
-                "Combat Roll key without a successful event must not start a roll or grant a bonus");
+                "native roll cooldown must reject a new roll without granting dash");
+        state.fallbackRollReadyAt = 0;
         state.state = com.mechaniciancombat.TkGun.State.OVERHEAT;
-        input.invoke(null, player, request, true);
-        helper.assertTrue(state.state == com.mechaniciancombat.TkGun.State.OVERHEAT && state.dashUntil == 0,
-                "a rejected roll must not interrupt overheat");
+        com.mechaniciancombat.net.ModNetwork.dispatchServerForTest(
+                com.mechaniciancombat.net.GunRollPayload.ID, request, player);
+        helper.assertTrue(state.state == com.mechaniciancombat.TkGun.State.ROLL,
+                "r1614 roll input must be able to interrupt overheat");
         state.state = com.mechaniciancombat.TkGun.State.IDLE;
+        state.deployed = false;
+        state.dashUntil = 0;
+        state.speedBoostUntil = 0;
+        state.lastDodgeAt = 0;
+        state.lastDodgeKind = 0;
+        state.dodgeLockUntil = 0;
+        state.dodgeBlockUntil = 0;
+        state.fallbackRollReadyAt = 0;
+        state.rollInputAccepted = false;
+        state.rollStartedFromFocus = false;
+        state.stateUntil = 0;
+        state.stateStarted = now;
         com.mechaniciancombat.TkGunServer.onRollStarted(player);
         helper.assertTrue(state.state == com.mechaniciancombat.TkGun.State.ROLL,
                 "a real Combat Roll event must still start the gun roll state");
         state.state = com.mechaniciancombat.TkGun.State.IDLE;
         state.lastDodgeKind = 1;
         state.deployed = false;
-        state.dashUntil = helper.getLevel().getGameTime() + 40;
-        input.invoke(null, player, request, true);
+        state.dashUntil = now + 40;
+        state.fallbackRollReadyAt = now + 80;
+        com.mechaniciancombat.net.ModNetwork.dispatchServerForTest(
+                com.mechaniciancombat.net.GunRollPayload.ID, request, player);
         helper.assertTrue(state.state == com.mechaniciancombat.TkGun.State.SLIDE,
-                "roll follow-up must still start a slide during Combat Roll cooldown");
-        var nativePlayer = net.minecraftforge.common.util.FakePlayerFactory.get(helper.getLevel(),
-                new com.mojang.authlib.GameProfile(UUID.randomUUID(), "native_roll"));
-        nativePlayer.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND,
+                "roll follow-up slide must bypass the native roll cooldown");
+        var nativePlayer = GameTestFixtures.player(helper, "native_roll");
+        GameTestFixtures.holdHeavyGun(nativePlayer,
                 new net.minecraft.world.item.ItemStack(ModRegistries.BOWGUN.get()));
-        input.invoke(null, nativePlayer, request, false);
+        com.mechaniciancombat.net.ModNetwork.dispatchServerForTest(
+                com.mechaniciancombat.net.GunRollPayload.ID, request, nativePlayer);
         helper.assertTrue(com.mechaniciancombat.TkGunServer.state(nativePlayer).state == com.mechaniciancombat.TkGun.State.ROLL,
                 "native roll remains available without Combat Roll");
         helper.succeed();
     }
     @GameTest(template = "empty", timeoutTicks = 20)
     public static void slideUsesDodgeInputDirection(GameTestHelper helper) throws Exception {
-        var player = net.minecraftforge.common.util.FakePlayerFactory.get(helper.getLevel(),
-                new com.mojang.authlib.GameProfile(UUID.randomUUID(), "slide_direction"));
-        player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND,
+        var player = GameTestFixtures.player(helper, "slide_direction");
+        GameTestFixtures.holdHeavyGun(player,
                 new net.minecraft.world.item.ItemStack(ModRegistries.BOWGUN.get()));
         player.setYRot(0);
         var state = com.mechaniciancombat.TkGunServer.state(player);
@@ -105,12 +121,15 @@ public final class R396ContentGameTests {
         for (int forward = -1; forward <= 1; forward++) {
             for (int left = -1; left <= 1; left++) {
                 var direction = com.mechaniciancombat.RollDirection.fromInput(forward, left, 90);
-                state.rollIntentX = direction.x();
-                state.rollIntentZ = direction.z();
+                state.rollRequestX = direction.x();
+                state.rollRequestZ = direction.z();
                 state.state = com.mechaniciancombat.TkGun.State.IDLE;
                 player.setDeltaMovement(0, 0.2, 0.4);
                 start.invoke(null, player, state, helper.getLevel().getGameTime());
-                double speed = 2.0D * com.mechaniciancombat.TkGun.SLIDE_DISTANCE / com.mechaniciancombat.TkGun.SLIDE_TICKS;
+                double speed = com.mechaniciancombat.TkGun.SLIDE_DISTANCE
+                        * (2.0D / com.mechaniciancombat.TkGun.SLIDE_TICKS
+                        - 1.0D / (com.mechaniciancombat.TkGun.SLIDE_TICKS
+                        * com.mechaniciancombat.TkGun.SLIDE_TICKS));
                 var velocity = player.getDeltaMovement();
                 helper.assertTrue(Math.abs(state.slideDirX - direction.x()) < 1.0E-6
                         && Math.abs(state.slideDirZ - direction.z()) < 1.0E-6
@@ -148,9 +167,8 @@ public final class R396ContentGameTests {
     }
     @GameTest(template = "empty", timeoutTicks = 20)
     public static void focusRequiresStandingOnBlock(GameTestHelper helper) throws Exception {
-        var player = net.minecraftforge.common.util.FakePlayerFactory.get(helper.getLevel(),
-                new com.mojang.authlib.GameProfile(UUID.randomUUID(), "focus_ground"));
-        player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND,
+        var player = GameTestFixtures.player(helper, "focus_ground");
+        GameTestFixtures.holdHeavyGun(player,
                 new net.minecraft.world.item.ItemStack(ModRegistries.BOWGUN.get()));
         var pos = helper.absolutePos(new BlockPos(3, 3, 3));
         player.moveTo(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5);
@@ -159,32 +177,36 @@ public final class R396ContentGameTests {
                 "focus must not start in midair");
         helper.assertTrue(!com.mechaniciancombat.TkGunServer.state(player).deployed,
                 "midair focus must not change deployment state");
-        helper.setBlock(new BlockPos(3, 2, 3), net.minecraft.world.level.block.Blocks.STONE);
         player.setOnGround(true);
         helper.assertTrue(com.mechaniciancombat.TkGunServer.startFocus(player),
-                "focus must start on a supporting block");
-        com.mechaniciancombat.TkGunServer.stopFocus(player);
-        helper.setBlock(new BlockPos(3, 2, 3), net.minecraft.world.level.block.Blocks.OAK_SLAB);
-        player.moveTo(pos.getX() + 0.5, pos.getY() - 0.5, pos.getZ() + 0.5);
-        player.setOnGround(true);
-        helper.assertTrue(com.mechaniciancombat.TkGunServer.startFocus(player),
-                "focus must start on a supporting slab");
-        helper.setBlock(new BlockPos(3, 2, 3), net.minecraft.world.level.block.Blocks.WATER);
+                "focus must start while grounded and holding an active gun");
         var state = com.mechaniciancombat.TkGunServer.state(player);
-        var enforce = com.mechaniciancombat.TkGunServer.class.getDeclaredMethod("enforceFocusSupport",
-                net.minecraft.server.level.ServerPlayer.class, com.mechaniciancombat.TkGunServer.PState.class);
-        enforce.setAccessible(true);
-        enforce.invoke(null, player, state);
-        helper.assertTrue(!state.deployed, "focus must end when its supporting block disappears");
-        player.setOnGround(true);
+        helper.assertTrue(state.deployed
+                        && state.state == com.mechaniciancombat.TkGun.State.AIM,
+                "grounded focus must enter AIM and deploy");
+        com.mechaniciancombat.TkGunServer.stopFocus(player);
+        helper.assertTrue(!state.deployed, "stopFocus must leave the deployed stance");
+        state.state = com.mechaniciancombat.TkGun.State.ROLL;
+        state.stateUntil = helper.getLevel().getGameTime() + 20;
+        state.rollQuickFocusEligible = false;
+        helper.assertTrue(!com.mechaniciancombat.TkGunServer.startFocus(player)
+                        && state.state == com.mechaniciancombat.TkGun.State.ROLL,
+                "quick focus must require roll eligibility");
+        state.state = com.mechaniciancombat.TkGun.State.SLIDE;
+        state.stateUntil = helper.getLevel().getGameTime() + 10;
+        state.slideUntil = state.stateUntil;
+        state.slideMeasuring = true;
+        helper.assertTrue(com.mechaniciancombat.TkGunServer.startFocus(player)
+                        && state.deployed && state.state == com.mechaniciancombat.TkGun.State.AIM_SLIDE
+                        && state.slideUntil == 0 && !state.slideMeasuring,
+                "r1614 Z during slide must enter quick AIM_SLIDE focus");
+        com.mechaniciancombat.TkGunServer.stopFocus(player);
+        player.setItemInHand(net.minecraft.world.InteractionHand.OFF_HAND,
+                net.minecraft.world.item.ItemStack.EMPTY);
+        state.state = com.mechaniciancombat.TkGun.State.IDLE;
+        state.stateUntil = 0;
         helper.assertTrue(!com.mechaniciancombat.TkGunServer.startFocus(player),
-                "water must not count as a supporting block");
-        for (var dodge : new com.mechaniciancombat.TkGun.State[] {
-                com.mechaniciancombat.TkGun.State.ROLL, com.mechaniciancombat.TkGun.State.SLIDE}) {
-            state.state = dodge;
-            helper.assertTrue(!com.mechaniciancombat.TkGunServer.startFocus(player) && state.state == dodge,
-                    "unsupported quick focus must not interrupt a dodge");
-        }
+                "focus must require an actively held gun");
         helper.succeed();
     }
     @GameTest(template = "empty", timeoutTicks = 40)
@@ -245,8 +267,7 @@ public final class R396ContentGameTests {
     @GameTest(template = "empty", timeoutTicks = 20)
     public static void mechanicianArmorRequiresUndersuit(GameTestHelper helper) throws Exception {
         var level = helper.getLevel();
-        var player = net.minecraftforge.common.util.FakePlayerFactory.get(level,
-                new com.mojang.authlib.GameProfile(UUID.randomUUID(), "mechanician_armor"));
+        var player = GameTestFixtures.player(helper, "mechanician_armor");
         var undersuit = ForgeRegistries.ITEMS.getValue(id("mechanician_undersuit"));
         var chest = ForgeRegistries.ITEMS.getValue(id("mechanician_chestplate"));
         var legs = ForgeRegistries.ITEMS.getValue(id("mechanician_leggings"));
@@ -257,56 +278,47 @@ public final class R396ContentGameTests {
         player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, new net.minecraft.world.item.ItemStack(chest));
         var denied = chest.use(level, player, net.minecraft.world.InteractionHand.MAIN_HAND);
         helper.assertTrue(denied.getResult() == net.minecraft.world.InteractionResult.FAIL,
-                "chestplate must reject use without an equipped undersuit");
-        var curios = top.theillusivec4.curios.api.CuriosApi.getCuriosInventory(player).resolve().orElseThrow();
-        var charm = curios.getStacksHandler("charm").orElseThrow().getStacks();
-        var back = curios.getStacksHandler("back").orElseThrow().getStacks();
-        helper.assertTrue(charm.isItemValid(0, new net.minecraft.world.item.ItemStack(undersuit)),
-                "undersuit must be eligible for the default charm slot");
-        back.setStackInSlot(0, new net.minecraft.world.item.ItemStack(undersuit));
-        helper.assertTrue(com.mechaniciancombat.item.MechanicianUndersuitItem.isEquipped(player),
-                "undersuit must be recognized in any equipped Curios slot");
-        back.setStackInSlot(0, net.minecraft.world.item.ItemStack.EMPTY);
-        charm.setStackInSlot(0, new net.minecraft.world.item.ItemStack(undersuit));
-        back.setStackInSlot(0, new net.minecraft.world.item.ItemStack(ModRegistries.COMBAT_BACKPACK.get()));
-        helper.assertTrue(chest.use(level, player, net.minecraft.world.InteractionHand.MAIN_HAND).getResult().consumesAction(),
-                "chestplate must equip while undersuit and backpack are both equipped");
-        helper.assertTrue(!player.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST).isEmpty(),
-                "chestplate must occupy chest slot");
-        charm.setStackInSlot(0, net.minecraft.world.item.ItemStack.EMPTY);
-        var enforce = com.mechaniciancombat.TkGunServer.class.getDeclaredMethod("enforceMechanicianArmorRequirement",
-                net.minecraft.server.level.ServerPlayer.class);
-        enforce.setAccessible(true);
-        enforce.invoke(null, player);
-        helper.assertTrue(player.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST).isEmpty(),
-                "removing undersuit must remove protected armor from its equipment slot");
-        helper.assertTrue(player.getInventory().contains(new net.minecraft.world.item.ItemStack(chest)),
-                "removed armor must be returned to the inventory");
+                "r1614 armor must only be equipped through the armor station");
+        player.setItemSlot(net.minecraft.world.entity.EquipmentSlot.CHEST,
+                new net.minecraft.world.item.ItemStack(chest));
+        helper.assertTrue(player.getItemBySlot(
+                        net.minecraft.world.entity.EquipmentSlot.CHEST).isEmpty(),
+                "direct equipment mutation must be blocked outside station transactions");
+        GameTestFixtures.equip(player,
+                net.minecraft.world.entity.EquipmentSlot.CHEST,
+                new net.minecraft.world.item.ItemStack(chest));
+        helper.assertTrue(player.getItemBySlot(
+                        net.minecraft.world.entity.EquipmentSlot.CHEST).is(chest),
+                "station-authorized transaction must equip the armor piece");
         helper.succeed();
     }
     @GameTest(template = "empty", timeoutTicks = 20)
     public static void fullArmorAllowsUnarmedDodge(GameTestHelper helper) throws Exception {
-        var level = helper.getLevel();
-        var player = net.minecraftforge.common.util.FakePlayerFactory.get(level,
-                new com.mojang.authlib.GameProfile(UUID.randomUUID(), "armor_dodge"));
-        var curios = top.theillusivec4.curios.api.CuriosApi.getCuriosInventory(player).resolve().orElseThrow();
-        curios.getStacksHandler("charm").orElseThrow().getStacks().setStackInSlot(0,
-                new net.minecraft.world.item.ItemStack(ModRegistries.MECHANICIAN_UNDERSUIT.get()));
-        var backpack = new net.minecraft.world.item.ItemStack(ModRegistries.COMBAT_BACKPACK.get());
-        curios.getStacksHandler("back").orElseThrow().getStacks().setStackInSlot(0, backpack);
-        player.setItemSlot(net.minecraft.world.entity.EquipmentSlot.CHEST, new net.minecraft.world.item.ItemStack(ModRegistries.MECHANICIAN_CHESTPLATE.get()));
-        player.setItemSlot(net.minecraft.world.entity.EquipmentSlot.LEGS, new net.minecraft.world.item.ItemStack(ModRegistries.MECHANICIAN_LEGGINGS.get()));
-        player.setItemSlot(net.minecraft.world.entity.EquipmentSlot.FEET, new net.minecraft.world.item.ItemStack(ModRegistries.MECHANICIAN_BOOTS.get()));
-        var input = com.mechaniciancombat.TkGunServer.class.getDeclaredMethod("handleRollInput",
-                net.minecraft.server.level.ServerPlayer.class, com.mechaniciancombat.net.GunRollPayload.class, boolean.class);
-        input.setAccessible(true);
-        var request = new com.mechaniciancombat.net.GunRollPayload(0, 0, 0);
+        var player = GameTestFixtures.player(helper, "armor_dodge");
+        player.setOnGround(true);
+        var request = new com.mechaniciancombat.net.GunRollPayload(
+                0.0F, 0.0F, false, false);
         var state = com.mechaniciancombat.TkGunServer.state(player);
-        input.invoke(null, player, request, false);
-        helper.assertTrue(state.state == com.mechaniciancombat.TkGun.State.IDLE, "armor without backpack core must not dodge");
-        com.mechaniciancombat.item.BackpackUpgradeData.installCore(backpack);
-        input.invoke(null, player, request, false);
-        helper.assertTrue(state.state == com.mechaniciancombat.TkGun.State.ROLL, "full armor and backpack core must allow unarmed dodge");
+        com.mechaniciancombat.net.ModNetwork.dispatchServerForTest(
+                com.mechaniciancombat.net.GunRollPayload.ID, request, player);
+        helper.assertTrue(!state.armorDodgeBoostActive,
+                "dodge must require the complete suit");
+        GameTestFixtures.equipFullSuit(player,
+                ModRegistries.MECHANICIAN_UNDERSUIT.get());
+        com.mechaniciancombat.net.ModNetwork.dispatchServerForTest(
+                com.mechaniciancombat.net.GunRollPayload.ID, request, player);
+        helper.assertTrue(!state.armorDodgeBoostActive,
+                "full armor without a suit backpack core must not dodge");
+        var suit = new net.minecraft.world.item.ItemStack(
+                ModRegistries.MECHANICIAN_UNDERSUIT.get());
+        com.mechaniciancombat.item.BackpackUpgradeData.installCore(suit);
+        GameTestFixtures.equip(player,
+                net.minecraft.world.entity.EquipmentSlot.HEAD, suit);
+        com.mechaniciancombat.net.ModNetwork.dispatchServerForTest(
+                com.mechaniciancombat.net.GunRollPayload.ID, request, player);
+        helper.assertTrue(state.state == com.mechaniciancombat.TkGun.State.IDLE
+                        && state.armorDodgeBoostActive,
+                "full armor with the suit backpack core must grant the unarmed armor dodge");
         helper.succeed();
     }
     @GameTest(template = "empty", timeoutTicks = 20)
@@ -344,80 +356,77 @@ public final class R396ContentGameTests {
     }
     @GameTest(template = "empty", timeoutTicks = 20)
     public static void switchingGunsBeforeTickClearsOldShots(GameTestHelper helper) throws Exception {
-        var player = net.minecraftforge.common.util.FakePlayerFactory.get(helper.getLevel(),
-                new com.mojang.authlib.GameProfile(UUID.randomUUID(), "gun_switch_queued"));
+        var player = GameTestFixtures.player(helper, "gun_switch_queued");
         var oldGun = new net.minecraft.world.item.ItemStack(ModRegistries.BOWGUN.get());
         var newGun = new net.minecraft.world.item.ItemStack(ModRegistries.ABYSSAL_ANCIENT_CANNON.get());
         com.mechaniciancombat.item.GunAmmoData.saveMagazine(oldGun, 3, "tkgun:bolt");
         com.mechaniciancombat.item.GunAmmoData.saveMagazine(newGun, 5, "tkgun:bolt");
-        player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, newGun);
+        GameTestFixtures.holdHeavyGun(player, newGun);
         var state = com.mechaniciancombat.TkGunServer.state(player);
         state.lastHeldGun = oldGun;
+        state.gunDefinitionId = com.mechaniciancombat.TkGun.definition(oldGun).id();
         state.magLoaded = true;
         state.mag = 3;
         state.magAmmo = "tkgun:bolt";
         state.lastSavedMag = 3;
         state.lastSavedAmmo = "tkgun:bolt";
         state.shotQueue.add(com.mechaniciancombat.TkGunServer.Pending.shot(3, "tkgun:bolt"));
-        var load = com.mechaniciancombat.TkGunServer.class.getDeclaredMethod("ensureMagazineLoaded",
-                net.minecraft.server.level.ServerPlayer.class, com.mechaniciancombat.TkGunServer.PState.class);
-        load.setAccessible(true);
-        load.invoke(null, player, state);
+        var reset = com.mechaniciancombat.TkGunServer.class.getDeclaredMethod(
+                "resetCombatStateForWeaponSwitch",
+                net.minecraft.server.MinecraftServer.class,
+                net.minecraft.server.level.ServerPlayer.class,
+                com.mechaniciancombat.TkGunServer.PState.class);
+        reset.setAccessible(true);
+        reset.invoke(null, player.getServer(), player, state);
         helper.assertTrue(state.shotQueue.isEmpty(), "a shot from the old gun must not fire from the new gun");
         helper.assertTrue(com.mechaniciancombat.item.GunAmmoData.savedMagazineCount(oldGun) == 2,
                 "the canceled shot must be refunded to the original gun");
-        helper.assertTrue(com.mechaniciancombat.item.GunAmmoData.savedMagazineCount(newGun) == 5 && state.mag == 5,
+        helper.assertTrue(com.mechaniciancombat.item.GunAmmoData.savedMagazineCount(newGun) == 5,
                 "the new gun must retain its own magazine state");
         helper.succeed();
     }
     @GameTest(template = "empty", timeoutTicks = 20)
-    public static void undersuitVisibilityMatchesCurios(GameTestHelper helper) {
-        var player = net.minecraftforge.common.util.FakePlayerFactory.get(helper.getLevel(),
-                new com.mojang.authlib.GameProfile(UUID.randomUUID(), "undersuit_visibility"));
-        var inventory = top.theillusivec4.curios.api.CuriosApi.getCuriosInventory(player).resolve().orElseThrow();
-        var slot = inventory.getStacksHandler("charm").orElseThrow();
+    public static void undersuitOccupiesHelmetEquipmentSlot(GameTestHelper helper) {
+        var player = GameTestFixtures.player(helper, "undersuit_visibility");
         var suit = new net.minecraft.world.item.ItemStack(ModRegistries.MECHANICIAN_UNDERSUIT.get());
-        slot.getStacks().setStackInSlot(0, suit);
-        slot.getRenders().set(0, true);
-        helper.assertTrue(com.mechaniciancombat.item.MechanicianUndersuitItem.isVisiblyEquipped(player), "visible functional suit must render");
-        slot.getRenders().set(0, false);
-        helper.assertTrue(!com.mechaniciancombat.item.MechanicianUndersuitItem.isVisiblyEquipped(player), "hidden suit must not hide skin");
-        helper.assertTrue(com.mechaniciancombat.item.MechanicianUndersuitItem.isEquipped(player), "hidden functional suit must still work");
-        slot.getCosmeticStacks().setStackInSlot(0, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND));
-        slot.getRenders().set(0, true);
-        helper.assertTrue(!com.mechaniciancombat.item.MechanicianUndersuitItem.isVisiblyEquipped(player), "different cosmetic overrides the suit");
-        slot.getStacks().setStackInSlot(0, net.minecraft.world.item.ItemStack.EMPTY);
-        slot.getCosmeticStacks().setStackInSlot(0, suit.copy());
-        slot.getRenders().set(0, false);
-        helper.assertTrue(com.mechaniciancombat.item.MechanicianUndersuitItem.isVisiblyEquipped(player), "cosmetic suit remains visible with functional toggle off");
-        helper.assertTrue(!com.mechaniciancombat.item.MechanicianUndersuitItem.isEquipped(player), "cosmetic suit must not grant gameplay effects");
+        helper.assertTrue(!com.mechaniciancombat.item.MechanicianUndersuitItem.isEquipped(player),
+                "undersuit must not be equipped while the helmet slot is empty");
+        GameTestFixtures.equip(player,
+                net.minecraft.world.entity.EquipmentSlot.HEAD, suit);
+        helper.assertTrue(com.mechaniciancombat.item.MechanicianUndersuitItem.isEquipped(player),
+                "r1614 undersuit must be authoritative from the helmet slot");
+        helper.assertTrue(!com.mechaniciancombat.item.MechanicianUndersuitItem.isWearingFullSet(player),
+                "head slot alone must not count as the full suit");
+        GameTestFixtures.equip(player,
+                net.minecraft.world.entity.EquipmentSlot.CHEST,
+                new net.minecraft.world.item.ItemStack(ModRegistries.MECHANICIAN_CHESTPLATE.get()));
+        GameTestFixtures.equip(player,
+                net.minecraft.world.entity.EquipmentSlot.LEGS,
+                new net.minecraft.world.item.ItemStack(ModRegistries.MECHANICIAN_LEGGINGS.get()));
+        GameTestFixtures.equip(player,
+                net.minecraft.world.entity.EquipmentSlot.FEET,
+                new net.minecraft.world.item.ItemStack(ModRegistries.MECHANICIAN_BOOTS.get()));
+        helper.assertTrue(com.mechaniciancombat.item.MechanicianUndersuitItem.isWearingFullSet(player),
+                "helmet-slot undersuit plus outer armor must form the full set");
         helper.succeed();
     }
     @GameTest(template = "empty", timeoutTicks = 20)
-    public static void multipleUndersuitsDoNotStackArmor(GameTestHelper helper) {
+    public static void undersuitOnlyProvidesHelmetArmor(GameTestHelper helper) {
         var player = net.minecraftforge.common.util.FakePlayerFactory.get(helper.getLevel(),
                 new com.mojang.authlib.GameProfile(UUID.randomUUID(), "undersuit_attributes"));
-        var inventory = top.theillusivec4.curios.api.CuriosApi.getCuriosInventory(player).resolve().orElseThrow();
-        var charm = inventory.getStacksHandler("charm").orElseThrow().getStacks();
-        var back = inventory.getStacksHandler("back").orElseThrow().getStacks();
         var suit = new net.minecraft.world.item.ItemStack(ModRegistries.MECHANICIAN_UNDERSUIT.get());
-        charm.setStackInSlot(0, suit);
-        back.setStackInSlot(0, suit.copy());
         var item = (com.mechaniciancombat.item.MechanicianUndersuitItem) suit.getItem();
-        var a = new top.theillusivec4.curios.api.SlotContext("charm", player, 0, false, true);
-        var b = new top.theillusivec4.curios.api.SlotContext("back", player, 0, false, true);
-        var modsA = item.getAttributeModifiers(a, UUID.randomUUID(), suit);
-        var modsB = item.getAttributeModifiers(b, UUID.randomUUID(), suit);
+        var headMods = item.getAttributeModifiers(net.minecraft.world.entity.EquipmentSlot.HEAD, suit);
+        var chestMods = item.getAttributeModifiers(net.minecraft.world.entity.EquipmentSlot.CHEST, suit);
         double base = player.getAttributeValue(Attributes.ARMOR);
-        player.getAttributes().addTransientAttributeModifiers(modsA);
-        player.getAttributes().addTransientAttributeModifiers(modsB);
+        player.getAttributes().addTransientAttributeModifiers(headMods);
         helper.assertTrue(player.getAttributeValue(Attributes.ARMOR) == base + 3,
-                "multiple undersuits must grant only one netherite helmet armor bonus");
-        charm.setStackInSlot(0, net.minecraft.world.item.ItemStack.EMPTY);
-        player.getAttributes().removeAttributeModifiers(modsA);
-        item.curioTick(b, suit);
-        helper.assertTrue(player.getAttributeValue(Attributes.ARMOR) == base + 3,
-                "removing one suit must retain the bonus from another equipped suit");
+                "helmet-slot undersuit must grant exactly the netherite helmet armor value");
+        player.getAttributes().removeAttributeModifiers(headMods);
+        helper.assertTrue(player.getAttributeValue(Attributes.ARMOR) == base,
+                "removing the undersuit modifier must restore base armor");
+        helper.assertTrue(!chestMods.containsKey(Attributes.ARMOR),
+                "undersuit must not contribute armor from an inventory/back slot");
         helper.succeed();
     }
     @GameTest(template = "empty", timeoutTicks = 20)
@@ -433,11 +442,11 @@ public final class R396ContentGameTests {
     @GameTest(template = "empty", timeoutTicks = 20)
     public static void airborneLandingHalvesDamageAndRolls(GameTestHelper helper) throws Exception {
         var level=helper.getLevel();
-        var player=net.minecraftforge.common.util.FakePlayerFactory.get(level,
-                new com.mojang.authlib.GameProfile(UUID.randomUUID(),"airborne_roll_test"));
+        var player=GameTestFixtures.player(helper,"airborne_roll_test");
         var pos=helper.absolutePos(new BlockPos(8,4,8));
         player.moveTo(pos.getX(),pos.getY(),pos.getZ(),0,0); player.setOnGround(true);
-        player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND,new net.minecraft.world.item.ItemStack(ModRegistries.BOWGUN.get()));
+        GameTestFixtures.holdHeavyGun(player,
+                new net.minecraft.world.item.ItemStack(ModRegistries.BOWGUN.get()));
         var st=com.mechaniciancombat.TkGunServer.state(player);
         helper.assertTrue(com.mechaniciancombat.TkGunServer.applyAirborneLandingDamageReduction(player,7)==3 && st.landingRollArmed,
                 "ordinary landing damage must be halved and arm a roll");
@@ -454,22 +463,24 @@ public final class R396ContentGameTests {
     @GameTest(template = "empty", timeoutTicks = 30)
     public static void veritasMeleeHitsAtFrameAndQueuesCombo(GameTestHelper helper) throws Exception {
         var level = helper.getLevel();
-        var player = net.minecraftforge.common.util.FakePlayerFactory.get(level,
-                new com.mojang.authlib.GameProfile(UUID.randomUUID(), "veritas_melee_test"));
+        var player = GameTestFixtures.player(helper, "veritas_melee_test");
         var pos = helper.absolutePos(new BlockPos(8, 4, 8));
         player.moveTo(pos.getX(), pos.getY(), pos.getZ(), 0, 0); player.setOnGround(true);
-        player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND,
+        GameTestFixtures.holdHeavyGun(player,
                 new net.minecraft.world.item.ItemStack(ModRegistries.VERITAS_ET_JUSTITIA.get()));
         var target = EntityType.ZOMBIE.create(level);
         target.moveTo(pos.getX(), pos.getY(), pos.getZ()+2, 0, 0); target.setNoAi(true); target.setNoGravity(true);
         target.getAttribute(Attributes.MAX_HEALTH).setBaseValue(100); target.getAttribute(Attributes.ARMOR).setBaseValue(0); target.setHealth(100); level.addFreshEntity(target);
         var st = com.mechaniciancombat.TkGunServer.state(player); long now = level.getGameTime();
         var server = com.mechaniciancombat.TkGunServer.class;
-        var input = server.getDeclaredMethod("handleMeleeInput", net.minecraft.server.level.ServerPlayer.class, boolean.class, boolean.class);
+        var input = server.getDeclaredMethod("handleMeleeInput",
+                net.minecraft.server.level.ServerPlayer.class, boolean.class,
+                boolean.class, boolean.class, double.class, double.class,
+                double.class);
         var tick = server.getDeclaredMethod("tickMelee", net.minecraft.server.level.ServerPlayer.class,
                 com.mechaniciancombat.TkGunServer.PState.class, long.class);
         input.setAccessible(true); tick.setAccessible(true);
-        input.invoke(null, player, true, false);
+        input.invoke(null, player, true, false, false, 0.0D, 0.0D, 0.0D);
         helper.assertTrue(st.state == com.mechaniciancombat.TkGun.State.MELEE && st.meleeCombo == 1, "first press must start attack one");
         st.stateStarted = now - 3;
         tick.invoke(null, player, st, now);
@@ -480,19 +491,18 @@ public final class R396ContentGameTests {
         target.invulnerableTime = 0;
         tick.invoke(null, player, st, now);
         helper.assertTrue(target.getHealth() == 91, "one attack must not damage a target twice");
-        input.invoke(null, player, false, false);
-        input.invoke(null, player, true, false);
+        input.invoke(null, player, false, false, false, 0.0D, 0.0D, 0.0D);
+        input.invoke(null, player, true, false, false, 0.0D, 0.0D, 0.0D);
         helper.assertTrue(st.meleeQueued, "second press after the hit frame must queue the next attack");
         target.discard(); helper.succeed();
     }
     @GameTest(template = "empty", timeoutTicks = 30)
     public static void silentStormLaunchesDuringSprintAndSlide(GameTestHelper helper) throws Exception {
         var level = helper.getLevel();
-        var player = net.minecraftforge.common.util.FakePlayerFactory.get(level,
-                new com.mojang.authlib.GameProfile(UUID.randomUUID(), "silent_launch_states"));
+        var player = GameTestFixtures.player(helper, "silent_launch_states");
         var pos = helper.absolutePos(new BlockPos(8, 8, 8));
         player.moveTo(pos.getX(), pos.getY(), pos.getZ(), 0, 0);
-        player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND,
+        GameTestFixtures.holdHeavyGun(player,
                 new net.minecraft.world.item.ItemStack(ModRegistries.ABYSSAL_ANCIENT_CANNON.get()));
         var st = com.mechaniciancombat.TkGunServer.state(player);
         var server = com.mechaniciancombat.TkGunServer.class;
@@ -502,13 +512,21 @@ public final class R396ContentGameTests {
         start.setAccessible(true); tickSlide.setAccessible(true);
         long now = level.getGameTime();
         st.state = com.mechaniciancombat.TkGun.State.IDLE;
+        st.dashUntil = 0;
+        st.speedBoostUntil = 0;
         player.setOnGround(true); player.setSprinting(true);
         start.invoke(null, player);
-        helper.assertTrue(st.state == com.mechaniciancombat.TkGun.State.SKILL_JUMP,
-                "ordinary sprint must launch without a separate dodge boost");
+        helper.assertTrue(st.state == com.mechaniciancombat.TkGun.State.IDLE,
+                "ordinary sprint without acceleration must not launch");
+        st.dashUntil = now + 10;
+        start.invoke(null, player);
+        helper.assertTrue(st.state == com.mechaniciancombat.TkGun.State.SKILL_JUMP
+                        && st.dashUntil == 0,
+                "accelerated Silent Storm jump must launch and consume the boost");
         st.state = com.mechaniciancombat.TkGun.State.SLIDE;
         st.slideUntil = now + 10; st.slideMeasuring = true; st.slideDirX = 1; st.slideDirZ = 0;
-        st.dashUntil = 0; st.speedBoostUntil = 0; player.setOnGround(false); player.setSprinting(false);
+        st.dashUntil = 0; st.speedBoostUntil = 0;
+        player.setOnGround(true); player.setSprinting(false);
         start.invoke(null, player);
         helper.assertTrue(st.state == com.mechaniciancombat.TkGun.State.SKILL_JUMP && st.slideUntil == 0 && !st.slideMeasuring,
                 "an active slide must launch immediately and cancel remaining slide movement");
@@ -539,20 +557,19 @@ public final class R396ContentGameTests {
     @GameTest(template = "empty", timeoutTicks = 30)
     public static void silentStormRequiresBoostAndQueuesFall(GameTestHelper helper) throws Exception {
         var level = helper.getLevel();
-        var player = net.minecraftforge.common.util.FakePlayerFactory.get(level,
-                new com.mojang.authlib.GameProfile(UUID.randomUUID(), "silent_storm_test"));
+        var player = GameTestFixtures.player(helper, "silent_storm_test");
         var pos = helper.absolutePos(new BlockPos(8, 8, 8));
         player.moveTo(pos.getX(), pos.getY(), pos.getZ(), 0, 0);
         player.setOnGround(true);
-        player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND,
+        GameTestFixtures.holdHeavyGun(player,
                 new net.minecraft.world.item.ItemStack(ModRegistries.ABYSSAL_ANCIENT_CANNON.get()));
         var st = com.mechaniciancombat.TkGunServer.state(player);
         long now = level.getGameTime();
         var server = com.mechaniciancombat.TkGunServer.class;
-        var start = server.getDeclaredMethod("startSilentStormJump", net.minecraft.server.level.ServerPlayer.class);
-        var queue = server.getDeclaredMethod("queueSilentStormFall", net.minecraft.server.level.ServerPlayer.class,
-                com.mechaniciancombat.TkGunServer.PState.class, long.class);
-        var tick = server.getDeclaredMethod("tickSilentStorm", net.minecraft.server.level.ServerPlayer.class,
+        var start = server.getDeclaredMethod("startSkillJump", net.minecraft.server.level.ServerPlayer.class);
+        var queue = server.getDeclaredMethod("handleSilentStormFallInput",
+                net.minecraft.server.level.ServerPlayer.class);
+        var tick = server.getDeclaredMethod("tickSkillJump", net.minecraft.server.level.ServerPlayer.class,
                 com.mechaniciancombat.TkGunServer.PState.class, long.class);
         start.setAccessible(true); queue.setAccessible(true); tick.setAccessible(true);
         start.invoke(null, player);
@@ -562,110 +579,104 @@ public final class R396ContentGameTests {
         helper.assertTrue(st.state == com.mechaniciancombat.TkGun.State.SKILL_JUMP && st.dashUntil == 0,
                 "jump must consume boost");
         helper.assertTrue(Math.abs(player.getDeltaMovement().y - 1.11D) < .00001D, "launch vertical speed changed");
-        queue.invoke(null, player, st, now);
-        helper.assertTrue(st.fallQueued && st.state == com.mechaniciancombat.TkGun.State.SKILL_JUMP,
+        queue.invoke(null, player);
+        helper.assertTrue(st.skillFallAttackQueued && st.state == com.mechaniciancombat.TkGun.State.SKILL_JUMP,
                 "upward fall input must be queued");
         player.setDeltaMovement(0, -.1, 1);
         tick.invoke(null, player, st, now + 1);
-        helper.assertTrue(st.state == com.mechaniciancombat.TkGun.State.FALL_ATTACK && st.fallSlowUntil == now + 6,
-                "queued attack must begin at descent with five slow ticks");
-        var fall = new net.minecraftforge.event.entity.living.LivingFallEvent(player, 12, 1);
-        com.mechaniciancombat.TkGunServer.onSkillFall(fall);
-        helper.assertTrue(fall.isCanceled(), "fall attack must prevent fall damage");
+        helper.assertTrue(st.state == com.mechaniciancombat.TkGun.State.FALL_ATTACK
+                        && st.skillFallSlowUntil == now + 1,
+                "queued attack must begin at descent and start its authored dive window");
+        player.fallDistance = 12.0F;
+        var finish = server.getDeclaredMethod("finishSkillFallAttack",
+                net.minecraft.server.level.ServerPlayer.class,
+                com.mechaniciancombat.TkGunServer.PState.class, long.class);
+        finish.setAccessible(true);
+        finish.invoke(null, player, st, now + 1);
+        helper.assertTrue(st.skillFallImpactDone && player.fallDistance == 0.0F,
+                "r1614 touchdown must clear fall distance before vanilla fall damage resolves");
         helper.succeed();
     }
     @GameTest(template = "empty", timeoutTicks = 20)
-    public static void fortressInputValidatesAndCharges(GameTestHelper helper) throws Exception {
+    public static void fortressMortarToggleFollowsGroundAndFocusRules(GameTestHelper helper) throws Exception {
         var level = helper.getLevel();
-        var player = net.minecraftforge.common.util.FakePlayerFactory.get(level,
-                new com.mojang.authlib.GameProfile(UUID.randomUUID(), "fortress_test"));
+        var player = GameTestFixtures.player(helper, "fortress_test");
         var pos = helper.absolutePos(new BlockPos(8, 3, 8));
         player.moveTo(pos.getX(), pos.getY(), pos.getZ(), 0, 0);
         player.setOnGround(true);
-        player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND,
+        GameTestFixtures.holdHeavyGun(player,
                 new net.minecraft.world.item.ItemStack(ModRegistries.BOWGUN.get()));
+        long now = level.getGameTime();
         var st = com.mechaniciancombat.TkGunServer.state(player);
-        var start = com.mechaniciancombat.TkGunServer.class.getDeclaredMethod("startFortressSkill", net.minecraft.server.level.ServerPlayer.class);
-        start.setAccessible(true);
-        var attack = com.mechaniciancombat.TkGunServer.class.getDeclaredMethod("handleFortressSkillAttack",
-                net.minecraft.server.level.ServerPlayer.class, net.minecraft.world.phys.Vec3.class);
-        attack.setAccessible(true);
-        st.deployed = true;
-        start.invoke(null, player);
-        helper.assertTrue(st.state == com.mechaniciancombat.TkGun.State.IDLE, "focus must block fortress start");
+        var toggle = com.mechaniciancombat.TkGunServer.class.getDeclaredMethod(
+                "handleFortressMortarToggle", net.minecraft.server.level.ServerPlayer.class);
+        toggle.setAccessible(true);
+        player.setOnGround(true);
         st.deployed = false;
-        start.invoke(null, player);
-        helper.assertTrue(st.state == com.mechaniciancombat.TkGun.State.FORTRESS_SKILL_LOAD, "grounded bowgun should start load");
-        helper.assertTrue(st.stateUntil - st.stateStarted == 19, "load must last 19 ticks");
-        st.state = com.mechaniciancombat.TkGun.State.FORTRESS_SKILL_GATHER;
-        st.stateStarted = level.getGameTime() - 9;
-        helper.assertTrue((Boolean) attack.invoke(null, player, new net.minecraft.world.phys.Vec3(0, 0, 1)), "charge click must be consumed");
-        helper.assertTrue(st.state == com.mechaniciancombat.TkGun.State.FORTRESS_SKILL_GATHER, "early click must not release charge");
-        st.stateStarted = level.getGameTime() - 20;
-        attack.invoke(null, player, new net.minecraft.world.phys.Vec3(0, 0, 1));
-        helper.assertTrue(st.state == com.mechaniciancombat.TkGun.State.FORTRESS_SKILL_HIT && st.fortressLevel == 2,
-                "second charge level must enter hit state");
-        helper.assertTrue(st.fortressReadyAt == level.getGameTime() + 600, "hit must start 600 tick cooldown");
-        st.state = com.mechaniciancombat.TkGun.State.FORTRESS_SKILL_GATHER;
-        st.stateStarted = level.getGameTime();
-        var fortressTick = com.mechaniciancombat.TkGunServer.class.getDeclaredMethod("tickFortressSkill",
-                net.minecraft.server.level.ServerPlayer.class, com.mechaniciancombat.TkGunServer.PState.class, long.class);
-        fortressTick.setAccessible(true);
-        fortressTick.invoke(null, player, st, level.getGameTime() + 39);
-        helper.assertTrue(st.state == com.mechaniciancombat.TkGun.State.FORTRESS_SKILL_GATHER, "automatic release must not occur before tick 40");
-        fortressTick.invoke(null, player, st, level.getGameTime() + 40);
-        helper.assertTrue(st.state == com.mechaniciancombat.TkGun.State.FORTRESS_SKILL_HIT && st.fortressLevel == 3,
-                "full charge must release automatically at tick 40");
+        st.state = com.mechaniciancombat.TkGun.State.IDLE;
+        toggle.invoke(null, player);
+        helper.assertTrue(st.state == com.mechaniciancombat.TkGun.State.MORTAR_READY
+                        && st.stateUntil - st.stateStarted == com.mechaniciancombat.TkGun.MORTAR_READY_TICKS,
+                "grounded bowgun must enter Mortar_ready for the authored deploy window");
+        st.state = com.mechaniciancombat.TkGun.State.MORTAR_HOLD;
+        st.stateStarted = now;
+        st.stateUntil = now + 10;
+        toggle.invoke(null, player);
+        helper.assertTrue(st.state == com.mechaniciancombat.TkGun.State.MORTAR_TO_FOCUS
+                        && st.stateUntil - st.stateStarted == com.mechaniciancombat.TkGun.MORTAR_SWITCH_TICKS,
+                "Mortar_hold toggle must morph back toward focus");
+        st.state = com.mechaniciancombat.TkGun.State.AIM_HOLD;
+        st.deployed = true;
+        st.battleBannerCastUntil = 0;
+        st.hunterSpearDeployUntil = 0;
+        toggle.invoke(null, player);
+        helper.assertTrue(st.state == com.mechaniciancombat.TkGun.State.FOCUS_TO_MORTAR,
+                "deployed AIM_HOLD toggle must morph in place to mortar");
+        st.state = com.mechaniciancombat.TkGun.State.IDLE;
+        st.deployed = false;
+        player.setOnGround(false);
+        toggle.invoke(null, player);
+        helper.assertTrue(st.state == com.mechaniciancombat.TkGun.State.IDLE,
+                "airborne bowgun must not start mortar mode");
         helper.succeed();
     }
     @GameTest(template = "empty", timeoutTicks = 20)
-    public static void fortressChargeAndRetreatFollowR611(GameTestHelper helper) {
-        helper.assertTrue(com.mechaniciancombat.FortressSkillRules.chargeLevel(9) == 0, "charge must not release before tick 10");
-        helper.assertTrue(com.mechaniciancombat.FortressSkillRules.chargeLevel(10) == 1, "first charge level starts at tick 10");
-        helper.assertTrue(com.mechaniciancombat.FortressSkillRules.chargeLevel(20) == 2, "second charge level starts at tick 20");
-        helper.assertTrue(com.mechaniciancombat.FortressSkillRules.chargeLevel(30) == 3, "third charge level starts at tick 30");
-        helper.assertTrue(com.mechaniciancombat.FortressSkillRules.damage(1) == 10.0F
-                && com.mechaniciancombat.FortressSkillRules.damage(2) == 15.0F
-                && com.mechaniciancombat.FortressSkillRules.damage(3) == 22.5F, "charge damage changed");
-        double before = 0;
-        for (int i = 0; i <= 28; i++) {
-            double distance = com.mechaniciancombat.FortressSkillRules.retreatDistance(i);
-            helper.assertTrue(distance >= before && distance <= 5.00001D, "retreat distance must increase smoothly within five blocks");
-            before = distance;
-        }
-        helper.assertTrue(Math.abs(before - 5.0D) < 1.0E-6D, "retreat must cover five blocks");
+    public static void mortarTimingConstantsMatchAuthoredClips(GameTestHelper helper) {
+        helper.assertTrue(com.mechaniciancombat.TkGun.MORTAR_AMMO_COST == 8,
+                "r1614 mortar salvo must consume eight rounds");
+        helper.assertTrue(com.mechaniciancombat.TkGun.MORTAR_READY_TICKS == 13,
+                "mortar deploy clip must last 0.625 seconds");
+        helper.assertTrue(com.mechaniciancombat.TkGun.MORTAR_SWITCH_TICKS == 7,
+                "focus/mortar morph must last 0.35 seconds");
+        helper.assertTrue(com.mechaniciancombat.TkGun.MORTAR_FIRE_TICKS == 8,
+                "mortar firing clip must last 0.375 seconds");
+        helper.assertTrue(com.mechaniciancombat.TkGun.MORTAR_OVER_TICKS == 10,
+                "mortar exit clip must last 0.5 seconds");
+        helper.assertTrue(com.mechaniciancombat.TkGun.MORTAR_SCATTER_CONE_HALF_DEG == 22.5D,
+                "mortar scatter cone changed");
         helper.succeed();
     }
     @GameTest(template = "empty", timeoutTicks = 40)
-    public static void fortressKnockbackDamagesPathOnlyOnce(GameTestHelper helper) throws Exception {
+    public static void mortarTrajectoryUsesSharedDiscretePhysics(GameTestHelper helper) {
         var level = helper.getLevel();
-        var owner = net.minecraftforge.common.util.FakePlayerFactory.get(level,
-                new com.mojang.authlib.GameProfile(UUID.randomUUID(), "fortress_push"));
-        var origin = helper.absolutePos(new BlockPos(2, 5, 2));
-        owner.moveTo(origin.getX() - 4, origin.getY(), origin.getZ());
-        var target = EntityType.ZOMBIE.create(level);
-        target.moveTo(origin.getX(), origin.getY(), origin.getZ());
-        target.setNoAi(true);
-        target.setNoGravity(true);
-        level.addFreshEntity(target);
-        var bystander = EntityType.IRON_GOLEM.create(level);
-        bystander.moveTo(origin.getX() + 3, origin.getY() + 2.4, origin.getZ());
-        bystander.setNoAi(true);
-        bystander.setNoGravity(true);
-        level.addFreshEntity(bystander);
-        Class<?> service;
-        try { service = Class.forName("com.mechaniciancombat.FortressSkillKnockbackService"); }
-        catch (ClassNotFoundException missing) { helper.fail("fortress knockback service is missing"); return; }
-        var start = service.getMethod("start", net.minecraft.server.level.ServerPlayer.class,
-                net.minecraft.world.entity.Entity.class, net.minecraft.world.phys.Vec3.class);
-        var tick = service.getMethod("tick", net.minecraft.server.MinecraftServer.class);
-        start.invoke(null, owner, target, new net.minecraft.world.phys.Vec3(1, 0, 0));
-        for (int i = 0; i < 4; i++) tick.invoke(null, level.getServer());
-        float afterFirstHit = bystander.getHealth();
-        helper.assertTrue(afterFirstHit < bystander.getMaxHealth(), "path entity must receive damage");
-        for (int i = 0; i < 11; i++) tick.invoke(null, level.getServer());
-        helper.assertTrue(bystander.getHealth() == afterFirstHit, "each path entity must be damaged only once");
-        helper.assertTrue(Math.abs(target.getX() - origin.getX() - 15) < 0.001, "knockback must travel 15 blocks");
+        var shooter = net.minecraftforge.common.util.FakePlayerFactory.get(level,
+                new com.mojang.authlib.GameProfile(UUID.randomUUID(), "mortar_flight"));
+        var pos = helper.absolutePos(new BlockPos(8, 12, 8));
+        shooter.moveTo(pos.getX(), pos.getY(), pos.getZ(), 0, 0);
+        var stepped = com.mechaniciancombat.MortarTrajectory.stepVelocity(
+                new net.minecraft.world.phys.Vec3(1.0D, 0.0D, 0.0D));
+        helper.assertTrue(Math.abs(stepped.x - com.mechaniciancombat.MortarTrajectory.DRAG) < 1.0E-9D
+                        && Math.abs(stepped.y + com.mechaniciancombat.MortarTrajectory.GRAVITY
+                                * com.mechaniciancombat.MortarTrajectory.DRAG) < 1.0E-9D
+                        && Math.abs(stepped.z) < 1.0E-9D,
+                "mortar discrete flight must apply drag and gravity together");
+        var result = com.mechaniciancombat.MortarTrajectory.simulate(
+                level, shooter, new net.minecraft.world.phys.Vec3(pos.getX(), pos.getY(), pos.getZ()),
+                new net.minecraft.world.phys.Vec3(0.0D, 0.5D, 0.0D));
+        helper.assertTrue(!result.points().isEmpty()
+                        && result.points().size()
+                                <= com.mechaniciancombat.MortarTrajectory.MAX_FLIGHT_TICKS + 1,
+                "mortar simulation must return a bounded sampled trajectory");
         helper.succeed();
     }
     @GameTest(template = "empty", timeoutTicks = 40)
@@ -696,24 +707,25 @@ public final class R396ContentGameTests {
     }
     @GameTest(template = "empty", timeoutTicks = 20)
     public static void rollDirectionPacketAndFallback(GameTestHelper helper) throws Exception {
-        var packet = new com.mechaniciancombat.net.GunRollPayload(-1, 1, 90.0F);
+        var packet = new com.mechaniciancombat.net.GunRollPayload(
+                -1.0F, 1.0F, true, false);
         var buffer = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
         try {
             com.mechaniciancombat.net.GunRollPayload.CODEC.encoder().accept(packet, buffer);
-            helper.assertTrue(packet.equals(com.mechaniciancombat.net.GunRollPayload.CODEC.decoder().apply(buffer)),
+            var decoded = com.mechaniciancombat.net.GunRollPayload.CODEC.decoder().apply(buffer);
+            helper.assertTrue(packet.equals(decoded) && decoded.backward()
+                            && decoded.directionX() == -1.0F && decoded.directionZ() == 1.0F
+                            && !decoded.stopArmorDodge(),
                     "roll input must survive the network codec");
         } finally { buffer.release(); }
-        helper.assertTrue(!new com.mechaniciancombat.net.GunRollPayload(2, 0, 0).valid()
-                && !new com.mechaniciancombat.net.GunRollPayload(0, 0, Float.NaN).valid(),
-                "invalid roll input must be rejected");
         var player = net.minecraftforge.common.util.FakePlayerFactory.get(helper.getLevel(),
                 new com.mojang.authlib.GameProfile(UUID.fromString("5157a08b-bd1b-40c9-a1d1-f6a26aa2e46e"), "roll_direction"));
         player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND,
                 new net.minecraft.world.item.ItemStack(ModRegistries.BOWGUN.get()));
         var state = com.mechaniciancombat.TkGunServer.state(player);
         var requested = com.mechaniciancombat.RollDirection.fromInput(-1, 0, 0);
-        state.rollIntentX = requested.x();
-        state.rollIntentZ = requested.z();
+        state.rollRequestX = requested.x();
+        state.rollRequestZ = requested.z();
         player.setDeltaMovement(0, 0.2, 0.4); // Inertia points forward; S must still roll backwards.
         var start = com.mechaniciancombat.TkGunServer.class.getDeclaredMethod("startFallbackRoll",
                 net.minecraft.server.level.ServerPlayer.class, com.mechaniciancombat.TkGunServer.PState.class, long.class);
@@ -728,99 +740,102 @@ public final class R396ContentGameTests {
     @GameTest(template = "empty", timeoutTicks = 20)
     public static void partialHipReloadUsesAvailableRounds(GameTestHelper helper) {
         for (int available = 0; available <= 8; available++) {
-            var player = net.minecraftforge.common.util.FakePlayerFactory.get(helper.getLevel(),
-                    new com.mojang.authlib.GameProfile(UUID.nameUUIDFromBytes(("partial-reload-" + available).getBytes(java.nio.charset.StandardCharsets.UTF_8)), "partial_reload_" + available));
+            var player = GameTestFixtures.player(helper, "partial_reload_" + available);
             var gun = new net.minecraft.world.item.ItemStack(ModRegistries.BOWGUN.get());
             var ring = net.minecraft.core.NonNullList.withSize(com.mechaniciancombat.item.GunAmmoData.SIZE, net.minecraft.world.item.ItemStack.EMPTY);
             if (available > 0) ring.set(0, new net.minecraft.world.item.ItemStack(com.mechaniciancombat.TkGunServer.BOLT, Math.min(available, 2)));
             if (available > 2) ring.set(2, new net.minecraft.world.item.ItemStack(com.mechaniciancombat.TkGunServer.BOLT, available - 2));
             com.mechaniciancombat.item.GunAmmoData.save(gun, ring, 0, helper.getLevel().registryAccess());
-            player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, gun);
+            GameTestFixtures.holdHeavyGun(player, gun);
             com.mechaniciancombat.TkGunServer.reload(player);
             var state = com.mechaniciancombat.TkGunServer.state(player);
-            int loaded = Math.min(6, available);
+            boolean success = available >= 6;
             int reserve = com.mechaniciancombat.item.GunAmmoData.read(gun, helper.getLevel().registryAccess())
                     .stream().mapToInt(net.minecraft.world.item.ItemStack::getCount).sum();
-            helper.assertTrue(state.mag == 6 - loaded && reserve == available - loaded,
-                    "incorrect partial reload for available=" + available);
-            helper.assertTrue(com.mechaniciancombat.item.GunAmmoData.savedMagazineCount(gun) == 6 - loaded,
-                    "partial magazine must be persisted for available=" + available);
-            helper.assertTrue((state.reloadUntil > helper.getLevel().getGameTime()) == (loaded > 0),
-                    "reload animation must start only when rounds are loaded");
+            helper.assertTrue(state.mag == (success ? 0 : 6)
+                            && reserve == (success ? available - 6 : available),
+                    "r1614 hip reload is all-or-nothing for available=" + available);
+            helper.assertTrue(com.mechaniciancombat.item.GunAmmoData.savedMagazineCount(gun)
+                            == (success ? 0 : 6),
+                    "magazine state persisted incorrectly for available=" + available);
+            helper.assertTrue((state.reloadUntil > helper.getLevel().getGameTime()) == success,
+                    "reload animation must start only for a complete magazine reserve");
         }
         helper.succeed();
     }
 
     @GameTest(template = "empty", timeoutTicks = 20)
     public static void partialReloadKeepsLoadedRoundsAndAmmoData(GameTestHelper helper) {
-        var player = net.minecraftforge.common.util.FakePlayerFactory.get(helper.getLevel(),
-                new com.mojang.authlib.GameProfile(UUID.fromString("695da7df-9ea0-43bd-915a-bb5109ce2963"), "partial_topup"));
+        var player = GameTestFixtures.player(helper, "partial_topup");
         var gun = new net.minecraft.world.item.ItemStack(ModRegistries.BOWGUN.get());
-        var bolt = new net.minecraft.world.item.ItemStack(com.mechaniciancombat.TkGunServer.BOLT, 1);
-        bolt.getOrCreateTag().putString("tkgun_test_marker", "preserved");
         var ring = net.minecraft.core.NonNullList.withSize(com.mechaniciancombat.item.GunAmmoData.SIZE, net.minecraft.world.item.ItemStack.EMPTY);
-        ring.set(0, bolt);
+        ring.set(0, new net.minecraft.world.item.ItemStack(com.mechaniciancombat.TkGunServer.BOLT, 1));
         com.mechaniciancombat.item.GunAmmoData.save(gun, ring, 0, helper.getLevel().registryAccess());
         com.mechaniciancombat.item.GunAmmoData.saveMagazine(gun, 4, "tkgun:bolt"); // 2 already loaded
-        player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, gun);
+        GameTestFixtures.holdHeavyGun(player, gun);
         com.mechaniciancombat.TkGunServer.reload(player);
         var state = com.mechaniciancombat.TkGunServer.state(player);
-        helper.assertTrue(state.mag == 3 && com.mechaniciancombat.item.GunAmmoData.savedMagazineCount(gun) == 3,
-                "one spare round must top the existing two up to three");
-        helper.assertTrue(com.mechaniciancombat.item.GunAmmoData.read(gun, helper.getLevel().registryAccess()).get(0).isEmpty(),
-                "the one loaded round must be removed from the ring");
-        var afterReload = net.minecraftforge.common.util.FakePlayerFactory.get(helper.getLevel(),
-                new com.mojang.authlib.GameProfile(UUID.fromString("0f5fa385-d0da-4b0a-9d28-22a1f28667dc"), "partial_rejoin"));
-        afterReload.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, gun.copy());
-        com.mechaniciancombat.TkGunServer.tryFire(afterReload, false);
-        var restored = com.mechaniciancombat.TkGunServer.state(afterReload);
-        helper.assertTrue(restored.magAmmoStack.hasTag()
-                        && "preserved".equals(restored.magAmmoStack.getTag().getString("tkgun_test_marker")),
-                "loaded ammunition NBT must survive when the reserve is empty and the gun is reloaded from disk");
+        helper.assertTrue(state.mag == 4 && com.mechaniciancombat.item.GunAmmoData.savedMagazineCount(gun) == 4,
+                "insufficient reserve must keep the existing loaded rounds");
+        helper.assertTrue(com.mechaniciancombat.item.GunAmmoData.read(gun, helper.getLevel().registryAccess()).get(0).getCount() == 1,
+                "failed reload must not consume the available reserve");
+        helper.assertTrue(state.reloadUntil <= helper.getLevel().getGameTime(),
+                "failed reload must not start the reload animation");
+        ring.set(0, new net.minecraft.world.item.ItemStack(com.mechaniciancombat.TkGunServer.BOLT, 4));
+        com.mechaniciancombat.item.GunAmmoData.save(gun, ring, 0, helper.getLevel().registryAccess());
+        com.mechaniciancombat.TkGunServer.reload(player);
+        helper.assertTrue(state.mag == 0
+                        && com.mechaniciancombat.item.GunAmmoData.savedMagazineCount(gun) == 0
+                        && state.reloadUntil > helper.getLevel().getGameTime(),
+                "exactly the missing four rounds must complete the refill");
         helper.succeed();
     }
 
     @GameTest(template = "empty", timeoutTicks = 20)
     public static void focusReloadAcceptsPartialReserve(GameTestHelper helper) {
-        var player = net.minecraftforge.common.util.FakePlayerFactory.get(helper.getLevel(),
-                new com.mojang.authlib.GameProfile(UUID.fromString("38c8bf3a-dc14-4f10-9e7c-06c4eb924858"), "partial_focus"));
+        var player = GameTestFixtures.player(helper, "partial_focus");
         var gun = new net.minecraft.world.item.ItemStack(ModRegistries.BOWGUN.get());
         var ring = net.minecraft.core.NonNullList.withSize(com.mechaniciancombat.item.GunAmmoData.SIZE, net.minecraft.world.item.ItemStack.EMPTY);
         ring.set(0, new net.minecraft.world.item.ItemStack(com.mechaniciancombat.TkGunServer.BOLT, 3));
         com.mechaniciancombat.item.GunAmmoData.save(gun, ring, 0, helper.getLevel().registryAccess());
-        player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, gun);
+        GameTestFixtures.holdHeavyGun(player, gun);
         var state = com.mechaniciancombat.TkGunServer.state(player);
         state.deployed = true;
         com.mechaniciancombat.TkGunServer.reload(player);
-        helper.assertTrue(state.mag == 3 && com.mechaniciancombat.item.GunAmmoData.savedMagazineCount(gun) == 3,
-                "focus reload must persist the three rounds available");
-        helper.assertTrue(state.reloadUntil > helper.getLevel().getGameTime(), "partial focus reload must start");
+        helper.assertTrue(state.mag == 6 && state.reloadUntil <= helper.getLevel().getGameTime(),
+                "focus reload must reject a partial hip magazine reserve");
+        ring.set(0, new net.minecraft.world.item.ItemStack(com.mechaniciancombat.TkGunServer.BOLT, 6));
+        com.mechaniciancombat.item.GunAmmoData.save(gun, ring, 0, helper.getLevel().registryAccess());
+        com.mechaniciancombat.TkGunServer.reload(player);
+        helper.assertTrue(state.mag == 0
+                        && com.mechaniciancombat.item.GunAmmoData.savedMagazineCount(gun) == 0
+                        && state.reloadUntil > helper.getLevel().getGameTime(),
+                "focus reload must succeed with one complete hip magazine");
         helper.succeed();
     }
 
     @GameTest(template = "empty", timeoutTicks = 20)
     public static void partialReloadSwitchReturnsOldRounds(GameTestHelper helper) {
-        var player = net.minecraftforge.common.util.FakePlayerFactory.get(helper.getLevel(),
-                new com.mojang.authlib.GameProfile(UUID.fromString("f0cc64c2-b8de-4ac4-8668-f2703f07355c"), "partial_switch"));
+        var player = GameTestFixtures.player(helper, "partial_switch");
         var gun = new net.minecraft.world.item.ItemStack(ModRegistries.BOWGUN.get());
         var ring = net.minecraft.core.NonNullList.withSize(com.mechaniciancombat.item.GunAmmoData.SIZE, net.minecraft.world.item.ItemStack.EMPTY);
-        ring.set(0, new net.minecraft.world.item.ItemStack(ModRegistries.BULLETS.get(0).get(), 3));
+        ring.set(0, new net.minecraft.world.item.ItemStack(ModRegistries.BULLETS.get(0).get(), 6));
         com.mechaniciancombat.item.GunAmmoData.save(gun, ring, 0, helper.getLevel().registryAccess());
         com.mechaniciancombat.item.GunAmmoData.saveMagazine(gun, 4, "tkgun:bolt");
-        player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, gun);
+        GameTestFixtures.holdHeavyGun(player, gun);
         com.mechaniciancombat.TkGunServer.reload(player);
         var state = com.mechaniciancombat.TkGunServer.state(player);
         int refunded = com.mechaniciancombat.item.GunAmmoData.read(gun, helper.getLevel().registryAccess()).stream()
                 .filter(s -> s.is(com.mechaniciancombat.TkGunServer.BOLT)).mapToInt(net.minecraft.world.item.ItemStack::getCount).sum();
-        helper.assertTrue(state.mag == 3 && "tkgun:cutting_bolt".equals(state.magAmmo) && refunded == 2,
-                "switch must load three new rounds and return both old rounds");
+        helper.assertTrue(state.mag == 0 && "tkgun:cutting_bolt".equals(state.magAmmo) && refunded == 2
+                        && state.reloadUntil > helper.getLevel().getGameTime(),
+                "switch must load a full new magazine and return both old rounds");
         helper.succeed();
     }
 
     @GameTest(template = "empty", timeoutTicks = 20)
     public static void ammoSwitchRollsBackWhenOldRoundsCannotFit(GameTestHelper helper) {
-        var player = net.minecraftforge.common.util.FakePlayerFactory.get(helper.getLevel(),
-                new com.mojang.authlib.GameProfile(UUID.fromString("6512020e-9997-46b6-adba-fb4e9bf3d17c"), "partial_rollback"));
+        var player = GameTestFixtures.player(helper, "partial_rollback");
         var gun = new net.minecraft.world.item.ItemStack(ModRegistries.BOWGUN.get());
         var cutting = ModRegistries.BULLETS.get(0).get();
         var ring = net.minecraft.core.NonNullList.withSize(com.mechaniciancombat.item.GunAmmoData.SIZE, net.minecraft.world.item.ItemStack.EMPTY);
@@ -828,7 +843,7 @@ public final class R396ContentGameTests {
         for (int slot = 1; slot < ring.size(); slot++) ring.set(slot, new net.minecraft.world.item.ItemStack(cutting, 64));
         com.mechaniciancombat.item.GunAmmoData.save(gun, ring, 0, helper.getLevel().registryAccess());
         com.mechaniciancombat.item.GunAmmoData.saveMagazine(gun, 4, "tkgun:bolt");
-        player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, gun);
+        GameTestFixtures.holdHeavyGun(player, gun);
         com.mechaniciancombat.TkGunServer.reload(player);
         var state = com.mechaniciancombat.TkGunServer.state(player);
         var after = com.mechaniciancombat.item.GunAmmoData.read(gun, helper.getLevel().registryAccess());
@@ -842,60 +857,71 @@ public final class R396ContentGameTests {
     @GameTest(template = "empty", timeoutTicks = 20)
     public static void rollRecoveryAllowsAim(GameTestHelper helper) {
         var level = helper.getLevel();
-        var player = net.minecraftforge.common.util.FakePlayerFactory.get(level,
-                new com.mojang.authlib.GameProfile(UUID.fromString("a9877273-10c5-4f9d-b9a8-cea845a4ba43"), "roll_aim_test"));
+        var player = GameTestFixtures.player(helper, "roll_aim_test");
         var gun = new net.minecraft.world.item.ItemStack(ModRegistries.BOWGUN.get());
-        player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, gun);
+        GameTestFixtures.holdHeavyGun(player, gun);
         var state = com.mechaniciancombat.TkGunServer.state(player);
         long now = level.getGameTime();
         state.dashUntil = now + 60;
         state.state = com.mechaniciancombat.TkGun.State.ROLL;
-        ModRegistries.BOWGUN.get().use(level, player, net.minecraft.world.InteractionHand.MAIN_HAND);
+        ModRegistries.BOWGUN.get().use(level, player, net.minecraft.world.InteractionHand.OFF_HAND);
         helper.assertTrue(!player.isUsingItem(), "aim must be blocked during the actual roll");
         state.state = com.mechaniciancombat.TkGun.State.ROLL_TO_IDLE;
-        ModRegistries.BOWGUN.get().use(level, player, net.minecraft.world.InteractionHand.MAIN_HAND);
-        helper.assertTrue(player.isUsingItem(), "aim must be available in roll recovery while dash is active");
-        player.stopUsingItem();
+        ModRegistries.BOWGUN.get().use(level, player, net.minecraft.world.InteractionHand.OFF_HAND);
+        helper.assertTrue(!player.isUsingItem(),
+                "roll recovery remains aim-locked while its dash window is active");
         state.state = com.mechaniciancombat.TkGun.State.IDLE;
-        ModRegistries.BOWGUN.get().use(level, player, net.minecraft.world.InteractionHand.MAIN_HAND);
-        helper.assertTrue(player.isUsingItem(), "aim must stay available after roll recovery during dash");
+        ModRegistries.BOWGUN.get().use(level, player, net.minecraft.world.InteractionHand.OFF_HAND);
+        helper.assertTrue(!player.isUsingItem(), "active roll dash must still block aim");
+        state.dashUntil = 0;
+        ModRegistries.BOWGUN.get().use(level, player, net.minecraft.world.InteractionHand.OFF_HAND);
+        helper.assertTrue(player.isUsingItem(), "aim must return after the roll dash expires");
         player.stopUsingItem();
         state.state = com.mechaniciancombat.TkGun.State.SLIDE;
-        ModRegistries.BOWGUN.get().use(level, player, net.minecraft.world.InteractionHand.MAIN_HAND);
+        ModRegistries.BOWGUN.get().use(level, player, net.minecraft.world.InteractionHand.OFF_HAND);
         helper.assertTrue(!player.isUsingItem(), "slide must still block aiming");
         state.state = com.mechaniciancombat.TkGun.State.IDLE;
         state.aimLockUntil = now + 20;
-        ModRegistries.BOWGUN.get().use(level, player, net.minecraft.world.InteractionHand.MAIN_HAND);
-        helper.assertTrue(!player.isUsingItem(), "the existing slide recovery aim lock must remain");
+        ModRegistries.BOWGUN.get().use(level, player, net.minecraft.world.InteractionHand.OFF_HAND);
+        helper.assertTrue(!player.isUsingItem(), "explicit aim lock must block right-click aim");
+        state.aimLockUntil = 0;
+        ModRegistries.BOWGUN.get().use(level, player, net.minecraft.world.InteractionHand.OFF_HAND);
+        helper.assertTrue(player.isUsingItem(), "aim must return once its lock expires");
         helper.succeed();
     }
 
     @GameTest(template = "empty", timeoutTicks = 20)
     public static void rollRecoveryAllowsFire(GameTestHelper helper) {
         var level = helper.getLevel();
-        var player = net.minecraftforge.common.util.FakePlayerFactory.get(level,
-                new com.mojang.authlib.GameProfile(UUID.fromString("f8202522-0c6d-4ca2-ac49-a971e159144c"), "roll_fire_test"));
+        var player = GameTestFixtures.player(helper, "roll_fire_test");
         var gun = new net.minecraft.world.item.ItemStack(ModRegistries.BOWGUN.get());
         var ring = net.minecraft.core.NonNullList.withSize(com.mechaniciancombat.item.GunAmmoData.SIZE,
                 net.minecraft.world.item.ItemStack.EMPTY);
         ring.set(0, new net.minecraft.world.item.ItemStack(com.mechaniciancombat.TkGunServer.BOLT, 4));
         com.mechaniciancombat.item.GunAmmoData.save(gun, ring, 0, level.registryAccess());
         com.mechaniciancombat.item.GunAmmoData.saveMagazine(gun, 4, "tkgun:bolt");
-        player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, gun);
+        GameTestFixtures.holdHeavyGun(player, gun);
         var state = com.mechaniciancombat.TkGunServer.state(player);
         long now = level.getGameTime();
         state.lastShotAt = now - 1;
+        state.lastFireTick = now - 1;
         state.state = com.mechaniciancombat.TkGun.State.ROLL;
         state.aimLockUntil = now + 20;
         state.dashUntil = now + 60;
+        GameTestFixtures.completeHipAimRaise(player);
         com.mechaniciancombat.TkGunServer.tryFire(player, false);
         helper.assertTrue(state.shotQueue.isEmpty() && state.mag == 4,
                 "fire must be blocked during the roll itself");
         state.lastFireTick = now - 1;
         state.state = com.mechaniciancombat.TkGun.State.ROLL_TO_IDLE;
         com.mechaniciancombat.TkGunServer.tryFire(player, false);
+        helper.assertTrue(state.shotQueue.isEmpty() && state.mag == 4,
+                "r1614 roll recovery must not fire before returning to IDLE");
+        state.lastFireTick = now - 1;
+        state.state = com.mechaniciancombat.TkGun.State.IDLE;
+        com.mechaniciancombat.TkGunServer.tryFire(player, false);
         helper.assertTrue(state.shotQueue.size() == 1 && state.mag == 5,
-                "roll recovery must accept a shot even while aim lock and dash remain active");
+                "IDLE recovery must accept a shot while the aim transition is ready");
         com.mechaniciancombat.TkGunServer.tryFire(player, false);
         helper.assertTrue(state.shotQueue.size() == 1 && state.mag == 5,
                 "a duplicate recovery trigger must not consume another round");
@@ -905,46 +931,57 @@ public final class R396ContentGameTests {
     @GameTest(template = "empty", timeoutTicks = 20)
     public static void hipFireDoesNotRequireAim(GameTestHelper helper) {
         var level = helper.getLevel();
-        var player = net.minecraftforge.common.util.FakePlayerFactory.get(level,
-                new com.mojang.authlib.GameProfile(UUID.fromString("2767823f-bd47-40ec-ad2b-672a412472c8"), "hip_fire_test"));
+        var player = GameTestFixtures.player(helper, "hip_fire_test");
         var gun = new net.minecraft.world.item.ItemStack(ModRegistries.BOWGUN.get());
         var ring = net.minecraft.core.NonNullList.withSize(com.mechaniciancombat.item.GunAmmoData.SIZE,
                 net.minecraft.world.item.ItemStack.EMPTY);
         ring.set(0, new net.minecraft.world.item.ItemStack(com.mechaniciancombat.TkGunServer.BOLT, 4));
         com.mechaniciancombat.item.GunAmmoData.save(gun, ring, 0, level.registryAccess());
         com.mechaniciancombat.item.GunAmmoData.saveMagazine(gun, 4, "tkgun:bolt");
-        player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, gun);
+        GameTestFixtures.holdHeavyGun(player, gun);
         var state = com.mechaniciancombat.TkGunServer.state(player);
         long now = level.getGameTime();
         state.lastShotAt = now - 1;
+        state.lastFireTick = now - 1;
         helper.assertTrue(!player.isUsingItem(), "test player must not be aiming");
         com.mechaniciancombat.TkGunServer.tryFire(player, false);
+        helper.assertTrue(state.shotQueue.isEmpty() && state.mag == 4,
+                "r1614 hip fire must require right-click aim before the trigger works");
+        state.lastFireTick = now - 1;
+        GameTestFixtures.completeHipAimRaise(player);
+        com.mechaniciancombat.TkGunServer.tryFire(player, false);
         helper.assertTrue(state.shotQueue.size() == 1 && state.mag == 5,
-                "hip fire must enqueue one shot and consume one round without aiming");
+                "raised hip fire must enqueue one shot and consume one round");
         helper.assertTrue(state.shotCycle == com.mechaniciancombat.TkGun.SHOT_CYCLE_TICKS,
                 "hip fire must use the normal firing interval");
         com.mechaniciancombat.TkGunServer.tryFire(player, false);
         helper.assertTrue(state.shotQueue.size() == 1 && state.mag == 5,
                 "duplicate trigger in the same tick must not consume another round");
-        state.shotQueue.clear();
-        state.shotAnimating = false;
-        state.lastFireTick = now - 1;
-        state.lastShotAt = now - 1;
-        ModRegistries.BOWGUN.get().use(level, player, net.minecraft.world.InteractionHand.MAIN_HAND);
-        helper.assertTrue(player.isUsingItem(), "test player must be aiming");
-        com.mechaniciancombat.TkGunServer.tryFire(player, false);
-        helper.assertTrue(state.shotQueue.size() == 1 && state.mag == 6,
-                "aimed fire must still enqueue one shot");
-        helper.assertTrue(state.shotCycle == com.mechaniciancombat.TkGun.SHOT_CYCLE_TICKS,
-                "aimed and hip fire must use the same firing interval");
-        player.stopUsingItem();
+        var lateAimPlayer = GameTestFixtures.player(helper, "hip_raise_gate");
+        var lateGun = new net.minecraft.world.item.ItemStack(ModRegistries.BOWGUN.get());
+        com.mechaniciancombat.item.GunAmmoData.save(lateGun, ring, 0, level.registryAccess());
+        com.mechaniciancombat.item.GunAmmoData.saveMagazine(lateGun, 4, "tkgun:bolt");
+        GameTestFixtures.holdHeavyGun(lateAimPlayer, lateGun);
+        lateAimPlayer.startUsingItem(net.minecraft.world.InteractionHand.OFF_HAND);
+        var lateState = com.mechaniciancombat.TkGunServer.state(lateAimPlayer);
+        lateState.lastShotAt = now - 1;
+        lateState.lastFireTick = now - 1;
+        com.mechaniciancombat.TkGunServer.tryFire(lateAimPlayer, false);
+        helper.assertTrue(lateState.shotQueue.isEmpty() && lateState.hipAimReadyAt > now,
+                "hip trigger must wait for the authored raise transition");
+        lateState.hipAimReadyAt = now - 1;
+        lateState.lastFireTick = now - 1;
+        lateState.lastShotAt = now - 1;
+        com.mechaniciancombat.TkGunServer.tryFire(lateAimPlayer, false);
+        helper.assertTrue(lateState.shotQueue.size() == 1,
+                "hip trigger must work after the raise transition finishes");
         state.shotQueue.clear();
         state.shotAnimating = false;
         state.overheatUntil = now + 20;
         state.lastFireTick = now - 1;
         com.mechaniciancombat.TkGunServer.tryFire(player, false);
-        helper.assertTrue(state.shotQueue.isEmpty() && state.mag == 6,
-                "overheat must still block hip fire");
+        helper.assertTrue(state.shotQueue.isEmpty(),
+                "overheat must block hip fire");
         helper.succeed();
     }
 
@@ -952,7 +989,7 @@ public final class R396ContentGameTests {
     public static void r396ContentIsRegistered(GameTestHelper helper) {
         helper.assertTrue(ForgeRegistries.ENTITY_TYPES.containsKey(id("molten_golem")),
                 "r396 molten golem entity is missing");
-        for (String item : new String[]{"summon_antenna", "molten_golem_spawn_egg",
+        for (String item : new String[]{"summon_antenna",
                 "backpack_cooldown_reset", "entity_removal_tool"}) {
             helper.assertTrue(ForgeRegistries.ITEMS.containsKey(id(item)), "Missing r396 item " + item);
         }
@@ -961,8 +998,13 @@ public final class R396ContentGameTests {
 
     @GameTest(template = "empty", timeoutTicks = 20)
     public static void r396StatePacketsRoundTrip(GameTestHelper helper) {
-        var expected = new GunStatePayload(123, (byte) 7, 11, 75, 3, 6, true, true,
-                19, true, 60, 20, 100, "tkgun:explosive_bolt", 39, true, false, true, false, true, true, true);
+        var expected = new GunStatePayload(
+                123, (byte) 7, 11, 75, 3, 6,
+                true, true, 19, true, true,
+                60, 20, 100, "tkgun:explosive_bolt", 39, 6, 10, 10,
+                true, false, true, false, true, true,
+                true, true, true, false, true, false,
+                2, true, false, true, false, false, 1, true);
         FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
         try {
             GunStatePayload.CODEC.encoder().accept(expected, buf);
@@ -971,10 +1013,21 @@ public final class R396ContentGameTests {
             helper.assertTrue(buf.readableBytes() == 0, "state packet left unread bytes");
             for (int phase = 5; phase <= 9; phase++) {
                 var status = new CombatBackpackStatusPayload(123, 456, phase, 0, 60,
-                        3, 0, 28, false);
+                        3, 0, 28, false, new int[]{1, 2});
                 buf.clear();
                 CombatBackpackStatusPayload.CODEC.encoder().accept(status, buf);
-                helper.assertTrue(status.equals(CombatBackpackStatusPayload.CODEC.decoder().apply(buf)),
+                var packed = CombatBackpackStatusPayload.CODEC.decoder().apply(buf);
+                helper.assertTrue(status.ownerEntityId() == packed.ownerEntityId()
+                                && status.targetEntityId() == packed.targetEntityId()
+                                && status.phase() == packed.phase()
+                                && status.charges() == packed.charges()
+                                && status.remainingTicks() == packed.remainingTicks()
+                                && status.launcherType() == packed.launcherType()
+                                && status.missilePhase() == packed.missilePhase()
+                                && status.jumpEnergyPixels() == packed.jumpEnergyPixels()
+                                && status.jumpEnergyLocked() == packed.jumpEnergyLocked()
+                                && java.util.Arrays.equals(status.missileTargetIds(),
+                                        packed.missileTargetIds()),
                         "summon phase did not round trip: " + phase);
             }
         } finally { buf.release(); }
@@ -1050,19 +1103,18 @@ public final class R396ContentGameTests {
     @GameTest(template = "empty", timeoutTicks = 20)
     public static void antennaSummonsAndReusesOwnedGolem(GameTestHelper helper) throws Exception {
         var level = helper.getLevel();
-        var owner = net.minecraftforge.common.util.FakePlayerFactory.get(level,
-                new com.mojang.authlib.GameProfile(UUID.randomUUID(), "r396_summoner"));
+        var owner = GameTestFixtures.player(helper, "r396_summoner");
         var pos = helper.absolutePos(new BlockPos(8, 3, 8));
         owner.moveTo(pos.getX(), pos.getY(), pos.getZ(), 180, 0);
-        var backpack = new net.minecraft.world.item.ItemStack(ModRegistries.COMBAT_BACKPACK.get());
-        com.mechaniciancombat.item.BackpackUpgradeData.installCore(backpack);
-        com.mechaniciancombat.item.BackpackUpgradeData.setLauncherType(backpack,
+        owner.setOnGround(true);
+        var suit = new net.minecraft.world.item.ItemStack(ModRegistries.HERALD_UNDERSUIT.get());
+        com.mechaniciancombat.item.BackpackUpgradeData.installCore(suit);
+        com.mechaniciancombat.item.BackpackUpgradeData.setLauncherType(suit,
                 com.mechaniciancombat.item.BackpackUpgradeData.LauncherType.SUMMON_ANTENNA);
-        com.mechaniciancombat.item.BackpackUpgradeData.setGolemCapsule(backpack, true);
-        var inventory = top.theillusivec4.curios.api.CuriosApi.getCuriosInventory(owner).resolve().orElseThrow();
-        inventory.setEquippedCurio("back", 0, backpack);
-        helper.assertTrue(com.mechaniciancombat.item.CombatBackpackItem.equippedStack(owner) == backpack,
-                "summon antenna must use the actual equipped Curios backpack");
+        com.mechaniciancombat.item.BackpackUpgradeData.setGolemCapsule(suit, true);
+        GameTestFixtures.equipFullSuit(owner, suit);
+        helper.assertTrue(com.mechaniciancombat.item.BackpackPlatform.stack(owner).is(ModRegistries.HERALD_UNDERSUIT.get()),
+                "summon antenna must use the equipped Herald suit controller");
         var eye = owner.getEyePosition();
         var payload = new com.mechaniciancombat.net.CombatBackpackFirePayload(pos.getX(), pos.getY(), pos.getZ(),
                 eye.x, eye.y, eye.z, 180, 0, 0.01, 0.01);
@@ -1078,6 +1130,8 @@ public final class R396ContentGameTests {
         var ready = chargeClass.getDeclaredField("summonReadyUntil"); ready.setAccessible(true);
         var cast = chargeClass.getDeclaredField("summonCastUntil"); cast.setAccessible(true);
         var cooldown = chargeClass.getDeclaredField("cooldownUntil"); cooldown.setAccessible(true);
+        var golemCooldown = chargeClass.getDeclaredField("heraldGolemCooldownUntil");
+        golemCooldown.setAccessible(true);
         var tick = server.getDeclaredMethod("tickSummonAntenna", net.minecraft.server.level.ServerPlayer.class, chargeClass, long.class);
         tick.setAccessible(true);
         com.mechaniciancombat.TkGunServer.clearBackpackCooldown(owner);
@@ -1094,7 +1148,10 @@ public final class R396ContentGameTests {
         }
         helper.assertTrue(owned.size() == 1, "antenna must spawn exactly one owned golem");
         var first = owned.get(0);
-        helper.assertTrue(cooldown.getLong(state) == now + 60 + 300, "successful summon must enter 300-tick cooldown");
+        helper.assertTrue(golemCooldown.getLong(state) == now + 60 + 300,
+                "successful summon must enter the 300-tick golem cooldown");
+        helper.assertTrue(cooldown.getLong(state) == now + 60 + 30,
+                "successful summon must enter the 30-tick antenna brief cooldown");
         first.setHealth(200);
         com.mechaniciancombat.TkGunServer.clearBackpackCooldown(owner);
         action.invoke(null, owner, payload);
@@ -1117,19 +1174,20 @@ public final class R396ContentGameTests {
     @GameTest(template = "empty", timeoutTicks = 40)
     public static void autoTurretReacquiresAndCompletesCooldown(GameTestHelper helper) throws Exception {
         var level = helper.getLevel();
-        var owner = net.minecraftforge.common.util.FakePlayerFactory.get(level,
-                new com.mojang.authlib.GameProfile(UUID.randomUUID(), "turret_cycle"));
+        var owner = GameTestFixtures.player(helper, "turret_cycle");
         var pos = helper.absolutePos(new BlockPos(8, 3, 8));
         owner.moveTo(pos.getX(), pos.getY(), pos.getZ(), 0, 0);
-        var backpack = new net.minecraft.world.item.ItemStack(ModRegistries.COMBAT_BACKPACK.get());
-        com.mechaniciancombat.item.BackpackUpgradeData.installCore(backpack);
-        com.mechaniciancombat.item.BackpackUpgradeData.setLauncherType(backpack,
+        owner.setOnGround(true);
+        var suit = new net.minecraft.world.item.ItemStack(ModRegistries.GUNNER_UNDERSUIT.get());
+        com.mechaniciancombat.item.BackpackUpgradeData.installCore(suit);
+        com.mechaniciancombat.item.BackpackUpgradeData.setLauncherType(suit,
                 com.mechaniciancombat.item.BackpackUpgradeData.LauncherType.AUTO);
-        var curios = top.theillusivec4.curios.api.CuriosApi.getCuriosInventory(owner).resolve().orElseThrow();
-        curios.setEquippedCurio("back", 0, backpack);
-        owner.getInventory().offhand.set(0, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.FIREWORK_ROCKET, 16));
-        var first = EntityType.PIG.create(level);
-        var second = EntityType.PIG.create(level);
+        com.mechaniciancombat.item.BackpackAmmoData.setStored(suit,
+                new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.FIREWORK_ROCKET, 16),
+                level.registryAccess());
+        GameTestFixtures.equipFullSuit(owner, suit);
+        var first = EntityType.ZOMBIE.create(level);
+        var second = EntityType.ZOMBIE.create(level);
         first.moveTo(pos.getX(), pos.getY(), pos.getZ() + 3, 0, 0);
         second.moveTo(pos.getX() + 2, pos.getY(), pos.getZ() + 6, 0, 0);
         first.setNoAi(true); second.setNoAi(true);
@@ -1165,30 +1223,34 @@ public final class R396ContentGameTests {
             helper.assertTrue(!(Boolean) visible.invoke(null, owner, first, state, now), "target behind camera must not be visible");
             updateView.invoke(null, owner, state, eye.x, eye.y, eye.z, 0.0D, 0.0D, now);
             helper.assertTrue((Boolean) visible.invoke(null, owner, first, state, now), "target in front of camera must be visible");
-            helper.assertTrue(!(Boolean) visible.invoke(null, owner, first, state, now + 21), "stale camera data must not select a target");
+            helper.assertTrue((Boolean) visible.invoke(null, owner, first, state, now + 21),
+                    "stale camera data must fall back to the player's own view");
             first.discard();
             tick.invoke(null, owner, state, now + 1);
             helper.assertTrue(target.getInt(state) == second.getId() && charges.getInt(state) == 9,
                     "removed target must be replaced without an early shot");
 
             for (int shot = 1; shot < 10; shot++) {
-                long shotTime = now + shot * 20L;
+                long shotTime = now + shot * 30L;
                 updateView.invoke(null, owner, state, eye.x, eye.y, eye.z, 0.0D, 0.0D, shotTime);
                 tick.invoke(null, owner, state, shotTime);
             }
-            helper.assertTrue(charges.getInt(state) == 0 && !active.getBoolean(state)
-                    && owner.getOffhandItem().getCount() == 6, "ten shots must consume ten rockets and enter cooldown");
+            helper.assertTrue(charges.getInt(state) == 0
+                            && com.mechaniciancombat.item.BackpackAmmoData.stored(owner).getCount() == 6,
+                    "ten shots must consume ten stored rockets and enter cooldown");
             long end = cooldown.getLong(state);
-            helper.assertTrue(end == now + 180 + 200, "cooldown must last 200 ticks");
+            helper.assertTrue(end == now + 270L
+                            + com.mechaniciancombat.item.ArmorUpgradeData.GUNNER_BASE_COOLDOWN_TICKS,
+                    "depleted auto turret must enter the authored 120-tick cooldown");
             tick.invoke(null, owner, state, end - 1);
             helper.assertTrue(charges.getInt(state) == 0, "cooldown must not finish early");
             tick.invoke(null, owner, state, end);
-            helper.assertTrue(charges.getInt(state) == 10 && cooldown.getLong(state) == 0,
-                    "cooldown must restore all charges at its deadline");
+            helper.assertTrue(cooldown.getLong(state) == 0 && charges.getInt(state) == 9,
+                    "cooldown must restore all charges and immediately resume the active turret");
+            helper.assertTrue(com.mechaniciancombat.item.BackpackAmmoData.stored(owner).getCount() == 5,
+                    "resumed turret must consume one of the six remaining rockets");
         } finally {
             first.discard(); second.discard();
-            curios.setEquippedCurio("back", 0, net.minecraft.world.item.ItemStack.EMPTY);
-            owner.getInventory().offhand.set(0, net.minecraft.world.item.ItemStack.EMPTY);
             var clear = server.getDeclaredMethod("clearBackpackState", net.minecraft.server.level.ServerPlayer.class);
             clear.setAccessible(true); clear.invoke(null, owner);
         }

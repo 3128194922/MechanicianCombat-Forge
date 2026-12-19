@@ -8,6 +8,7 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.gui.screens.MenuScreens;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -174,5 +175,10 @@ public final class RecipeEditorScreen extends AbstractContainerScreen<RecipeEdit
 			case RecipeEditorScreenHandler.PAGE_BREWING -> "screen.tkgun.recipe_editor.page.brewing";
 			default -> "screen.tkgun.recipe_editor.page.crafting";
 		});
+	}
+
+	public static void registerClientScreen() {
+		MenuScreens.register(RecipeEditorScreenHandler.TYPE,
+				RecipeEditorScreen::new);
 	}
 }

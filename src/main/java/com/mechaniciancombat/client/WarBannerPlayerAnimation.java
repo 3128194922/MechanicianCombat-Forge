@@ -1,184 +1,159 @@
 package com.mechaniciancombat.client;
 
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import com.mechaniciancombat.TkGun;
 import dev.kosmx.playerAnim.api.TransformType;
+import dev.kosmx.playerAnim.api.firstPerson.FirstPersonConfiguration;
+import dev.kosmx.playerAnim.api.firstPerson.FirstPersonMode;
 import dev.kosmx.playerAnim.api.layered.IAnimation;
+import dev.kosmx.playerAnim.api.layered.KeyframeAnimationPlayer;
+import dev.kosmx.playerAnim.api.layered.ModifierLayer;
+import dev.kosmx.playerAnim.core.data.KeyframeAnimation;
 import dev.kosmx.playerAnim.core.util.Vec3f;
 import dev.kosmx.playerAnim.minecraftApi.PlayerAnimationAccess;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.resources.ResourceLocation;
 
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
-import java.util.TreeMap;
+import java.util.Set;
+import java.util.UUID;
 
-/**
- * 非持枪施法时的上半身动作（作者 `flag_skill` PlayerAnimator 片段）。
- *
- * <p>持枪施法由 GeckoLib rig 播 `skill_flag_gun` 并桥接身体姿势，
- * 这里再叠一层会盖掉作者的手臂/头部，所以那条路径直接跳过。
- * 只输出 torso / 左右臂，其余部位交回下层（走路/待机）动画。
- */
-public final class WarBannerPlayerAnimation implements IAnimation {
-    private static final int LAYER_PRIORITY = 26;
-    private static final ResourceLocation CLIP = TkGun.id("player_animations/flag_skill.json");
-    private static final String CLIP_NAME = "flag_skill";
-    private static final Map<Integer, WarBannerPlayerAnimation> LAYERS = new HashMap<>();
-    private static Map<String, BoneChannels> channels;
+/** One-shot upper-body animation for deploying the War Banner. */
+public final class WarBannerPlayerAnimation {
+	/** Above Better Combat (2000) and the gun/sword pose bridge (2100). */
+	private static final int LAYER_PRIORITY = 2101;
+	private static final ResourceLocation CLIP = TkGun.id("flag_skill");
+	private static final Map<UUID, ModifierLayer<IAnimation>> LAYERS =
+			new HashMap<>();
+	private static final Set<UUID> ACTIVE = new HashSet<>();
 
-    private final AbstractClientPlayer player;
+	public static void register() {
+		PlayerAnimationAccess.REGISTER_ANIMATION_EVENT.register((player, stack) -> {
+			ModifierLayer<IAnimation> layer = new ModifierLayer<>();
+			stack.addAnimLayer(LAYER_PRIORITY, layer);
+			LAYERS.put(player.getUUID(), layer);
+			ACTIVE.remove(player.getUUID());
+		});
+	}
 
-    private WarBannerPlayerAnimation(AbstractClientPlayer player) {
-        this.player = player;
-    }
+	public static void play(AbstractClientPlayer player, boolean gunHeld) {
+		UUID uuid = player.getUUID();
+		if (gunHeld) {
+			// The gun rig consumes skill_flag_gun through GeckoLib and bridges
+			// its body pose back to PlayerAnimator. A second upper-body clip
+			// would overwrite the authored arms, head and legs.
+			clear(uuid);
+			return;
+		}
+		if (ACTIVE.contains(uuid)) {
+			return;
+		}
+		ModifierLayer<IAnimation> layer = layerFor(player);
+		KeyframeAnimation data = PlayerAnimationCompat.get(CLIP);
+		if (layer == null || data == null) {
+			TkGun.LOGGER.warn("[mechaniciancombat] Missing War Banner PlayerAnimator clip {}", CLIP);
+			return;
+		}
+		PlayerAnimationTransitions.play(layer,
+				new HoldAnimation(new KeyframeAnimationPlayer(data)),
+				PlayerAnimationTransitions.NORMAL_TICKS);
+		ACTIVE.add(uuid);
+	}
 
-    public static void register() {
-        PlayerAnimationAccess.REGISTER_ANIMATION_EVENT.register((player, stack) -> {
-            WarBannerPlayerAnimation animation = new WarBannerPlayerAnimation(player);
-            stack.addAnimLayer(LAYER_PRIORITY, animation);
-            LAYERS.put(player.getId(), animation);
-        });
-    }
+	public static void clear(UUID uuid) {
+		ModifierLayer<IAnimation> layer = LAYERS.get(uuid);
+		if (ACTIVE.remove(uuid)) {
+			PlayerAnimationTransitions.clear(
+					layer, PlayerAnimationTransitions.NORMAL_TICKS);
+		}
+	}
 
-    public static void clearCache() {
-        channels = null;
-    }
+	public static void clearAll() {
+		for (ModifierLayer<IAnimation> layer : LAYERS.values()) {
+			layer.setAnimation(null);
+		}
+		LAYERS.clear();
+		ACTIVE.clear();
+	}
 
-    public static void clearAll() {
-        LAYERS.clear();
-    }
+	private static ModifierLayer<IAnimation> layerFor(
+			AbstractClientPlayer player) {
+		ModifierLayer<IAnimation> layer = LAYERS.get(player.getUUID());
+		if (layer != null) {
+			return layer;
+		}
+		try {
+			layer = new ModifierLayer<>();
+			PlayerAnimationAccess.getPlayerAnimLayer(player)
+					.addAnimLayer(LAYER_PRIORITY, layer);
+			LAYERS.put(player.getUUID(), layer);
+			return layer;
+		} catch (RuntimeException exception) {
+			return null;
+		}
+	}
 
-    @Override
-    public boolean isActive() {
-        return player != null && player.isAlive()
-                && WarBannerSkillClientState.isActive(player.getId())
-                && !WarBannerSkillClientState.usesGunAnimation(player.getId());
-    }
+	private static final class HoldAnimation implements IAnimation {
+		private final KeyframeAnimationPlayer animation;
+		private boolean running = true;
 
-    @Override
-    public Vec3f get3DTransform(String part, TransformType type, float tickDelta, Vec3f fallback) {
-        if (!isActive()) {
-            return fallback;
-        }
-        String bone = switch (part) {
-            case "torso" -> "torso";
-            case "rightArm" -> "rightArm";
-            case "leftArm" -> "leftArm";
-            default -> null;
-        };
-        if (bone == null) {
-            return fallback;
-        }
-        double seconds = WarBannerSkillClientState.animationSeconds(
-                player.getId(), player.level().getGameTime(), tickDelta);
-        BoneChannels boneChannels = channels().get(bone);
-        if (boneChannels == null) {
-            return fallback;
-        }
-        if (type == TransformType.ROTATION) {
-            Vec3 rotation = sample(boneChannels.rotation(), seconds);
-            return rotation == null ? fallback
-                    : new Vec3f((float) Math.toRadians(rotation.x()),
-                    (float) Math.toRadians(rotation.y()),
-                    (float) Math.toRadians(rotation.z()));
-        }
-        if (type == TransformType.POSITION) {
-            Vec3 position = sample(boneChannels.position(), seconds);
-            return position == null ? fallback : new Vec3f(position.x(), position.y(), position.z());
-        }
-        return fallback;
-    }
+		private HoldAnimation(KeyframeAnimationPlayer animation) {
+			this.animation = animation;
+		}
 
-    @Override
-    public void setupAnim(float tickDelta) {
-    }
+		@Override
+		public void tick() {
+			if (running && animation.isActive()) {
+				animation.tick();
+			} else {
+				running = false;
+			}
+		}
 
-    private static Map<String, BoneChannels> channels() {
-        Map<String, BoneChannels> cached = channels;
-        if (cached != null) {
-            return cached;
-        }
-        Map<String, BoneChannels> loaded = new HashMap<>();
-        try (var resource = Minecraft.getInstance().getResourceManager().getResource(CLIP)
-                .orElseThrow().open();
-             var reader = new InputStreamReader(resource, StandardCharsets.UTF_8)) {
-            JsonObject animations = JsonParser.parseReader(reader).getAsJsonObject()
-                    .getAsJsonObject("animations");
-            JsonObject clip = animations.getAsJsonObject(CLIP_NAME);
-            JsonObject bones = clip.getAsJsonObject("bones");
-            for (String boneName : bones.keySet()) {
-                JsonObject bone = bones.getAsJsonObject(boneName);
-                loaded.put(boneName, new BoneChannels(
-                        channel(bone.get("rotation")),
-                        channel(bone.get("position"))));
-            }
-        } catch (Exception exception) {
-            TkGun.LOGGER.error("[tkgun] 战旗施法动作读取失败：{}", CLIP, exception);
-        }
-        channels = Map.copyOf(loaded);
-        return channels;
-    }
+		@Override
+		public boolean isActive() {
+			return true;
+		}
 
-    private static TreeMap<Double, Vec3> channel(JsonElement source) {
-        if (source == null || !source.isJsonObject()) {
-            return null;
-        }
-        TreeMap<Double, Vec3> frames = new TreeMap<>();
-        for (var frame : source.getAsJsonObject().entrySet()) {
-            JsonElement value = frame.getValue();
-            if (value.isJsonObject()) {
-                JsonObject object = value.getAsJsonObject();
-                if (object.has("post")) {
-                    value = object.get("post");
-                } else if (object.has("vector")) {
-                    value = object.get("vector");
-                }
-            }
-            Vec3 vector = vector(value);
-            if (vector != null) {
-                frames.put(Double.parseDouble(frame.getKey()), vector);
-            }
-        }
-        return frames.isEmpty() ? null : frames;
-    }
+		@Override
+		public Vec3f get3DTransform(String part, TransformType type,
+				float tickDelta, Vec3f fallback) {
+			if ("head".equals(part)) {
+				// Keep horizontal/pitch rotation fully vanilla. A future clip may
+				// author head position to keep it attached to the animated chest;
+				// otherwise the lower normal-pose layer supplies that position.
+				return type == TransformType.POSITION
+						? animation.get3DTransform(
+								part, type, tickDelta, fallback)
+						: fallback;
+			}
+			// skill_flag only authors the upper body. Keep every other player
+			// channel on the lower animation layer's pose.
+			if (!"torso".equals(part) && !"rightArm".equals(part)
+					&& !"leftArm".equals(part)) {
+				return fallback;
+			}
+			return animation.get3DTransform(part, type, tickDelta, fallback);
+		}
 
-    private static Vec3 vector(JsonElement value) {
-        if (value == null || !value.isJsonArray() || value.getAsJsonArray().size() != 3) {
-            return null;
-        }
-        return new Vec3(value.getAsJsonArray().get(0).getAsFloat(),
-                value.getAsJsonArray().get(1).getAsFloat(),
-                value.getAsJsonArray().get(2).getAsFloat());
-    }
+		@Override
+		public void setupAnim(float tickDelta) {
+			animation.setupAnim(tickDelta);
+		}
 
-    private static Vec3 sample(TreeMap<Double, Vec3> frames, double seconds) {
-        if (frames == null || frames.isEmpty()) {
-            return null;
-        }
-        var first = frames.firstEntry();
-        var last = frames.lastEntry();
-        if (seconds <= first.getKey()) return first.getValue();
-        if (seconds >= last.getKey()) return last.getValue();
-        var before = frames.floorEntry(seconds);
-        var after = frames.ceilingEntry(seconds);
-        double span = after.getKey() - before.getKey();
-        float t = span <= 1.0E-8D ? 1.0F : (float) ((seconds - before.getKey()) / span);
-        Vec3 a = before.getValue();
-        Vec3 b = after.getValue();
-        return new Vec3(a.x() + (b.x() - a.x()) * t,
-                a.y() + (b.y() - a.y()) * t,
-                a.z() + (b.z() - a.z()) * t);
-    }
+		@Override
+		public FirstPersonMode getFirstPersonMode(float tickDelta) {
+			return animation.getFirstPersonMode(tickDelta);
+		}
 
-    private record BoneChannels(TreeMap<Double, Vec3> rotation, TreeMap<Double, Vec3> position) {
-    }
+		@Override
+		public FirstPersonConfiguration getFirstPersonConfiguration(float tickDelta) {
+			return animation.getFirstPersonConfiguration(tickDelta);
+		}
+	}
 
-    private record Vec3(float x, float y, float z) {
-    }
+	private WarBannerPlayerAnimation() {
+	}
 }

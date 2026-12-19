@@ -5,7 +5,6 @@ import com.mechaniciancombat.entity.MoltenTridentEntity;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.world.entity.projectile.ThrownTrident;
-import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
@@ -18,12 +17,13 @@ public abstract class TridentGravityMixin {
 			at = @At(value = "INVOKE",
 					target = "Lnet/minecraft/world/entity/projectile/AbstractArrow;setDeltaMovement(DDD)V"),
 			index = 1)
-	private double tkgun$adjustArrowGravity(double nextY) {
+	private double mechaniciancombat$adjustArrowGravity(double nextY) {
 		Entity entity = (Entity) (Object) this;
 		if (TkGunServer.isBackpackProjectile(entity)) {
 			if (entity instanceof ThrownTrident trident
 					&& TkGunServer.BOLT != null
-					&& ((TridentEntityAccessor) trident).tkgun$getTridentItem().is(TkGunServer.BOLT)) {
+					&& ((TridentEntityAccessor) trident)
+							.mechaniciancombat$getTridentItem().is(TkGunServer.BOLT)) {
 				return nextY + 0.05D - 0.017D;
 			}
 			return nextY + 0.05D - (0.05D / 3.0D);
@@ -33,7 +33,8 @@ public abstract class TridentGravityMixin {
 		}
 		if (entity instanceof ThrownTrident trident
 				&& TkGunServer.BOLT != null
-				&& ((TridentEntityAccessor) trident).tkgun$getTridentItem().is(TkGunServer.BOLT)) {
+				&& ((TridentEntityAccessor) trident)
+						.mechaniciancombat$getTridentItem().is(TkGunServer.BOLT)) {
 			return nextY + 0.05D - 0.017D;
 		}
 		return nextY;

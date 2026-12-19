@@ -1,13 +1,14 @@
 package com.mechaniciancombat.screen;
 
-import com.mechaniciancombat.TkGun;
 import com.mechaniciancombat.item.AmmoItems;
 import com.mechaniciancombat.item.GunAmmoData;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.flag.FeatureFlagSet;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.MenuType;
+import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.inventory.SimpleContainerData;
@@ -15,6 +16,9 @@ import net.minecraft.world.inventory.ContainerData;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.network.chat.Component;
 
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Proxy;
+import java.util.Arrays;
 
 /**
  * 机械师弹药环。
@@ -25,12 +29,12 @@ import net.minecraft.network.chat.Component;
  */
 public final class AmmoStorageScreenHandler extends AbstractContainerMenu {
 	public static final int SIZE = GunAmmoData.SIZE;
-	private static final boolean TRACE_CLICKS = Boolean.getBoolean("tkgun.traceAmmoMenuClicks");
 	private static final int CENTER_X = 88;
 	private static final int CENTER_Y = 56;
 	private static final int RADIUS = 37;
 
-	public static MenuType<AmmoStorageScreenHandler> TYPE;
+	public static final MenuType<AmmoStorageScreenHandler> TYPE =
+			createVanillaType();
 	private final ContainerData selectedSlot;
 
 	public AmmoStorageScreenHandler(int containerId, Inventory playerInventory) {
@@ -58,16 +62,8 @@ public final class AmmoStorageScreenHandler extends AbstractContainerMenu {
 		this.selectedSlot = selected;
 	}
 
-	public AmmoStorageScreenHandler(int containerId, Inventory playerInventory,
-			net.minecraft.network.FriendlyByteBuf data) {
-		this(containerId, playerInventory);
-	}
-
 	@Override
 	public ItemStack quickMoveStack(Player player, int slotIndex) {
-		if (slotIndex < 0 || slotIndex >= slots.size()) {
-			return ItemStack.EMPTY;
-		}
 		Slot slot = slots.get(slotIndex);
 		if (slotIndex < SIZE && !slot.hasItem()) {
 			return depositAmmo(player, slot);
@@ -99,35 +95,12 @@ public final class AmmoStorageScreenHandler extends AbstractContainerMenu {
 
 	@Override
 	public void clicked(int slotIndex, int button, ClickType type, Player player) {
-		if (TRACE_CLICKS) {
-			traceClick("before", slotIndex, button, type, player);
-		}
 		if (type == ClickType.QUICK_MOVE && slotIndex >= 0 && slotIndex < SIZE
 				&& !slots.get(slotIndex).hasItem()) {
 			depositAmmo(player, slots.get(slotIndex));
-			if (TRACE_CLICKS) {
-				traceClick("after", slotIndex, button, type, player);
-			}
 			return;
 		}
 		super.clicked(slotIndex, button, type, player);
-		if (TRACE_CLICKS) {
-			traceClick("after", slotIndex, button, type, player);
-		}
-	}
-
-	private void traceClick(String phase, int slotIndex, int button, ClickType type, Player player) {
-		ItemStack slotStack = slotIndex >= 0 && slotIndex < slots.size()
-				? slots.get(slotIndex).getItem() : ItemStack.EMPTY;
-		TkGun.LOGGER.info("[tkgun-ui-trace] side={} player={} phase={} click={} button={} type={} slot={}x{} cursor={}x{}",
-				player.level().isClientSide ? "client" : "server", player.getName().getString(), phase,
-				slotIndex, button, type, itemId(slotStack), slotStack.getCount(), itemId(getCarried()),
-				getCarried().getCount());
-	}
-
-	private static String itemId(ItemStack stack) {
-		return stack.isEmpty() ? "empty"
-				: net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
 	}
 
 	@Override
@@ -178,17 +151,52 @@ public final class AmmoStorageScreenHandler extends AbstractContainerMenu {
 		return Math.round(CENTER_Y + (float) Math.sin(angle) * RADIUS) - 8;
 	}
 
-	/**
-	 * 打开 UI 用的代理工厂。
-	 *
-	 * <p>本工程没有 refmap；匿名实现 `NamedScreenHandlerFactory#getDisplayName` 时，
-	 * 方法名不会被可靠重映射，运行期会缺 `method_5476()`。代理按参数/返回类型响应，
-	 * 不依赖混淆后的方法名。
-	 */
+	/** Opens through vanilla's menu packet, including the NeoForge bridge. */
 	public static net.minecraft.world.MenuProvider createFactory() {
-		return new net.minecraft.world.SimpleMenuProvider(
-				(containerId, inventory, player) ->
-						new AmmoStorageScreenHandler(containerId, inventory),
-				Component.translatable("ui.tkgun.ammo_storage"));
+		return new SimpleMenuProvider(
+				(containerId, playerInventory, player) ->
+						new AmmoStorageScreenHandler(containerId, playerInventory),
+				Component.translatable("ui.mechaniciancombat.ammo_storage"));
+	}
+
+	@SuppressWarnings("unchecked")
+	private static MenuType<AmmoStorageScreenHandler> createVanillaType() {
+		try {
+			Class<?> factoryType = Arrays.stream(
+							MenuType.class.getDeclaredClasses())
+					.filter(Class::isInterface)
+					.filter(type -> Arrays.stream(type.getDeclaredMethods())
+							.anyMatch(method -> method.getParameterCount() == 2
+									&& method.getParameterTypes()[0] == int.class
+									&& method.getParameterTypes()[1]
+											== Inventory.class))
+					.findFirst()
+					.orElseThrow(() -> new IllegalStateException(
+							"ScreenHandlerType.Factory not found"));
+			Object factory = Proxy.newProxyInstance(
+					AmmoStorageScreenHandler.class.getClassLoader(),
+					new Class<?>[]{factoryType},
+					(proxy, method, args) -> {
+						if (method.getDeclaringClass() == Object.class) {
+							return switch (method.getName()) {
+								case "toString" ->
+										"tkgun:ammo_storage_factory";
+								case "hashCode" -> System.identityHashCode(proxy);
+								case "equals" -> proxy == args[0];
+								default -> null;
+							};
+						}
+						return new AmmoStorageScreenHandler(
+								(int) args[0], (Inventory) args[1]);
+					});
+			Constructor<MenuType> constructor =
+					(Constructor<MenuType>) MenuType.class
+							.getDeclaredConstructor(factoryType, FeatureFlagSet.class);
+			constructor.setAccessible(true);
+			return (MenuType<AmmoStorageScreenHandler>)
+					constructor.newInstance(factory, FeatureFlagSet.of());
+		} catch (Throwable throwable) {
+			throw new ExceptionInInitializerError(throwable);
+		}
 	}
 }

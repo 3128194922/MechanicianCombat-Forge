@@ -28,8 +28,8 @@ import java.util.Map;
 /**
  * 玩家 rig 的 GeckoLib 渲染器。
  *
- * <p>本渲染器只评估 GeckoLib 动画并采样玩家姿势；玩家身体与皮肤由原版 {@code PlayerRenderer} 绘制，
- * 枪件与特效由 {@link BowgunGunLayer} 绘制。这里不直接绘制任何几何，避免重复玩家模型。
+ * <p>本渲染器只评估 GeckoLib 动画、采集玩家身体姿势并绘制枪械。玩家身体、皮肤和装备层
+ * 由原版 {@code PlayerRenderer} 绘制，并通过 {@link BowgunPlayerAnimatorPose} 应用同一帧姿态。
  *
  * <p>⚠️ 别改用 {@code bone.setHidden(true)} 来藏枪：GeckoLib 里 hidden 会**连子骨骼一起
  * 不遍历**（renderChildBones 见到 isHidingChildren 直接 return），而枪件是
@@ -41,23 +41,33 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 	public static final Set<String> BODY_BONES = Set.of(
 			"chest", "head", "arm_left", "arm_right", "leg_left", "leg_right");
 	/**
-	 * 遍历时采样身体那 6 根 + 它们的父骨 {@code body}，供 PlayerAnimator 应用到原版玩家模型；
-	 * 玩家盔甲仍由原版及各模组装备渲染层绘制。
+	 * 遍历时采样身体那 6 根 + 父骨 {@code body}，供 PlayerAnimator 驱动原版玩家模型。
 	 */
 	private static final Set<String> POSE_BONES = Set.of(
 			"body", "chest", "head", "arm_left", "arm_right", "leg_left", "leg_right");
 	/** 作者新增的近端定位器；它与 locator 的连线就是视觉枪管中心线。 */
 	private static final String AIM_BONE = "aim";
 	/** 当前渲染帧两个定位器的世界坐标（body 子树遍历结束后合成中心线）。 */
-	private static Vec3 lastAimPos;
-	private static Vec3 lastMuzzlePos;
+	private Vec3 lastAimPos;
+	private Vec3 lastMuzzlePos;
 	/** Recent animated locator position for each rendered player. */
 	private static final Map<Integer, LocatorSample> LOCATOR_POSITIONS = new HashMap<>();
-    private static final Map<Integer, LocatorSample> AIM_POSITIONS = new HashMap<>();
-	/** 灵魂锚锁链起点：动画后的左臂世界坐标。 */
-	private static final Map<Integer, LocatorSample> ARM_LEFT_POSITIONS = new HashMap<>();
-	/** 动力剑特效定位器：`effects` 骨骼动画后的世界坐标。 */
-	private static final Map<Integer, LocatorSample> EFFECTS_POSITIONS = new HashMap<>();
+	/** Recent animated near-end aim locator for each rendered player. */
+	private static final Map<Integer, LocatorSample> AIM_POSITIONS = new HashMap<>();
+	/** Animated left-arm origin used as the Soul Anchor chain endpoint. */
+	private static final Map<Integer, LocatorSample> ARM_LEFT_POSITIONS =
+			new HashMap<>();
+	/** Root-level E1 marker used by the ATK3 round attack particle. */
+	private static final Map<Integer, LocatorSample> E1_POSITIONS =
+			new HashMap<>();
+	/** Great-sword special-attack effect marker. */
+	private static final Map<Integer, LocatorSample> EFFECTS_POSITIONS =
+			new HashMap<>();
+	/** Hammer GH-EX side markers. */
+	private static final Map<Integer, LocatorSample> EFFECT_1_POSITIONS =
+			new HashMap<>();
+	private static final Map<Integer, LocatorSample> EFFECT_2_POSITIONS =
+			new HashMap<>();
 	private record LocatorSample(Vec3 position, long worldTime) {
 	}
 	/** 弹匣相关骨骼：打空后整组隐藏。 */
@@ -76,11 +86,25 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 	 * 但"移动开火"的叠层（上半身 `stand_shooting`）**只写子骨自己的 scale、不碰父骨** ——
 	 * 所以叠层生效时要在这里把父骨显回来，否则枪口焰会被父骨压成 0、根本看不见。
 	 */
-	private static final Set<String> FLASH_PARENT_BONES = Set.of("fire", "smoke");
+	private static final Set<String> FLASH_PARENT_BONES = Set.of("fire");
+	/** Removed firing speed-line planes (`smoke` -> `dash1..4`) kept suppressed in all states. */
+	private static final Set<String> REMOVED_DASH_BONES = Set.of(
+			"smoke", "dash1", "dash2", "dash3", "dash4");
+
+	static boolean isRemovedDashBone(String boneName) {
+		return boneName != null && REMOVED_DASH_BONES.contains(boneName);
+	}
 	private static final String SHELL_PARENT_BONE = "shells";
 	private static final Set<String> SHELL_BONES = Set.of(
 			SHELL_PARENT_BONE,
 			"shell", "shell2", "shell3", "shell4", "shell5", "shell6", "shell7");
+
+	public static boolean isShellCasingBone(String name) {
+		return SHELL_BONES.contains(name)
+				&& !SHELL_PARENT_BONE.equals(name);
+	}
+	private static final Set<String> SKILL_PART_BONES =
+			Set.of("fire_skill", "step_1", "step_2", "step_3", "step_4");
 	/**
 	 * **只在真开火那一发才显形的"特效平面"**：枪口焰（fire1..4）、速度线（dash1..4）。
 	 * 举枪（`stand_shooting` 的"持枪停帧"）那一遍要把它们压掉，否则等于空放一发（见 renderRecursively）。
@@ -93,11 +117,14 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 	 */
 	private static final Set<String> FLASH_EFFECT_BONES = Set.of(
 			"fire1", "fire2", "fire3", "fire4",
-			"dash1", "dash2", "dash3", "dash4",
 			// airflow 是 fire2/3/4 的子骨；父骨被复位时也要逐根压掉。
 			"airflow1", "airflow2", "airflow3");
 	/** 上半身那根：抬仰角就拧它（理由见 renderRecursively 里的注释）。 */
 	private static final String CHEST_BONE = "chest";
+	private static final String E1_BONE = "E1";
+	private static final String EFFECTS_BONE = "effects";
+	private static final String EFFECT_1_BONE = "EFFECT_1";
+	private static final String EFFECT_2_BONE = "EFFECT_2";
 	/** rig 的**根骨**（`body`，没有父骨骼）：瞄准对齐时整条模型都挂在它下面。 */
 	private static final String ROOT_BONE = "body";
 	/** 这位玩家现在是不是**正在开火**（= 枪口焰/弹壳该出现的那几帧）。 */
@@ -111,17 +138,18 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 	/** 空弹夹时用它把 poseStack 缩到看不见（不能缩到 0：矩阵会退化）。 */
 	private static final float HIDDEN_SCALE = 1.0E-4F;
 
-	public BowgunRigRenderer(EntityRendererProvider.Context context) {
-		super(context, new BowgunRigModel(), BowgunRig.INSTANCE);
+	public BowgunRigRenderer(EntityRendererProvider.Context context,
+			BowgunRig animatable) {
+		super(context, new BowgunRigModel(), animatable);
 		addRenderLayer(new BowgunGunLayer(this));
-        addRenderLayer(new BowgunEffectSkillLayer(this));
 		addRenderLayer(new BowgunCloseCombatEffectLayer(this));
+		addRenderLayer(new BowgunEffectSkillLayer(this));
 		addRenderLayer(new KineticSwordEnergyLayer(this));
 		addRenderLayer(new KineticSwordRotateEffectLayer(this));
 		addRenderLayer(new ThunderHammerEffectLayer(this));
 		addRenderLayer(new CombatBackpackRigLayer(this));
-		// 玩家本体、皮肤外层、盔甲、披风和 Curios 由 PlayerRenderer 的原版层绘制。
-		// 本 renderer 只输出枪骨架，外部 GeckoLib 盔甲继续走自己的 GeoArmorRenderer。
+		addRenderLayer(new FortressBackRigLayer(this));
+		// 原版 PlayerRenderer 继续负责皮肤第二层、盔甲、披风和 Curios。
 		// ⚠️ **气流那一层默认不开**（2026-10-16 用户实测反馈："枪口特效完全糊着、像管风琴一列一列
 		//    排开、太小"）：v4 素材把枪口焰第 2/3/4 帧那三块平面改成采样 `airflow.png` 的一整帧
 		//    （32x32 = 2 格大的白云团），三块正好在炮管前方 z=-66/-62/-58 排成一列 →
@@ -131,14 +159,13 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 		// addRenderLayer(new BowgunAirflowLayer(this));
 	}
 
-	/** Local bone transforms from this render pass, consumed by the vanilla PlayerModel through PlayerAnimator. */
+	/** Local bone transforms from this pass, consumed by the vanilla PlayerModel. */
 	private final Map<String, BowgunPlayerAnimatorPose.BonePose> playerPose = new HashMap<>();
 
 	@Override
 	public void renderCubesOfBone(PoseStack poseStack, GeoBone bone, VertexConsumer buffer,
 								  int packedLight, int packedOverlay, float red, float green, float blue, float alpha) {
-		// 几何统一由原版 PlayerRenderer（玩家身体/皮肤）与 BowgunGunLayer（枪械/特效）负责。
-		// GeckoLib 仍遍历骨骼、执行动画和调用 renderForBone，因此枪械动画与定位器照常工作。
+		// Player body is drawn by PlayerRenderer; guns are drawn by BowgunGunLayer.
 	}
 
 	/**
@@ -162,24 +189,69 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 								  MultiBufferSource bufferSource, VertexConsumer buffer, boolean isReRender,
 								  float partialTick, int packedLight, int packedOverlay, float red, float green, float blue, float alpha) {
 		String name = bone.getName();
+		String activeAnimation = animatable.currentUpperAnimation() != null
+				? animatable.currentUpperAnimation()
+				: animatable.currentAnimation();
+		if ("Great_sword".equals(name)
+				&& com.mechaniciancombat.client.LocomotionIsolationDebug
+						.freezeGreatSwordWalk()
+				&& activeAnimation != null
+				&& activeAnimation.startsWith("GS_walk_")) {
+			// Visual A/B: GS_walk_* first-frame authored pose.
+			bone.setPosX(3.4588039F);
+			bone.setPosY(2.0F);
+			bone.setPosZ(-6.6934371F);
+			bone.setRotX((float) Math.toRadians(-90.0D));
+			bone.setRotY((float) Math.toRadians(-67.5D));
+			bone.setRotZ(0.0F);
+		}
 		Entity renderedEntity = getCurrentEntity();
+		KineticSwordRotateEffect.apply(bone, renderedEntity,
+				animatable.currentAnimation(), partialTick);
+		ThunderHammerEffect.apply(bone, renderedEntity,
+				animatable.currentAnimation(), partialTick);
+		if (KineticSwordEnergyEffect.isEnergyBone(name)) {
+			KineticSwordEnergyEffect.applyVisibility(bone, renderedEntity,
+					animatable.currentAnimation(), partialTick);
+		}
 		boolean currentFrame = !isReRender && renderedEntity != null;
 		boolean local = currentFrame && renderedEntity == Minecraft.getInstance().player;
-		if (currentFrame) {
-			KineticSwordRotateEffect.apply(bone, renderedEntity,
-					BowgunRig.currentAnimation(), partialTick);
-			ThunderHammerEffect.apply(bone, renderedEntity,
-					BowgunRig.currentAnimation(), partialTick);
+		if ("body".equals(name)
+				&& renderedEntity instanceof net.minecraft.world.entity.player.Player) {
+			// GeckoLib preserves bones/channels omitted by the next animation.
+			// Reset root translation/rotation only when neither the base clip nor
+			// the upper clip owns that channel. This prevents sliding/landing Y
+			// offsets and run pitch from leaking into idle without flattening
+			// authored crouch, jump or airborne poses.
+			if (!animationOwnsBodyChannel(
+					renderedEntity, animatable, "body.position")) {
+				bone.setPosX(0.0F);
+				bone.setPosY(0.0F);
+				bone.setPosZ(0.0F);
+			}
+			if (!animationOwnsBodyChannel(
+					renderedEntity, animatable, "body.rotation")) {
+				bone.setRotX(0.0F);
+				bone.setRotY(0.0F);
+				bone.setRotZ(0.0F);
+			}
 		}
-		if (currentFrame && KineticSwordEnergyEffect.isEnergyBone(name)) {
-			KineticSwordEnergyEffect.applyVisibility(bone, renderedEntity,
-					BowgunRig.currentAnimation(), partialTick);
+		BowgunCloseCombatEffectLayer.applyScheduledVisibility(
+				bone, renderedEntity, partialTick,
+				animatable.currentUpperAnimation(),
+				animatable.currentAnimation());
+		if ("body".equals(name)
+				&& "ATK_3_hold".equals(animatable.currentUpperAnimation())) {
+			// ATK_3_hold has no body channel. Keep its inherited horizontal yaw,
+			// but remove the run animation's 27.5-degree parent-bone pitch.
+			bone.setRotX(0.0F);
 		}
 		if (currentFrame && ROOT_BONE.equals(name)) {
 			lastAimPos = null;
 			lastMuzzlePos = null;
 			playerPose.clear();
 		}
+
 		// **上半身叠层（举枪 / 开火）时特效平面怎么处理**（2026-10-15 素材 v3）：
 		//   * 真开火那一发：腿在 walk_*/idle 上，枪口焰/速度线/弹壳来自叠层的 `stand_shooting`
 		//     → 把父骨 scale 写回 1（父骨被动画压成 0 的话子骨也看不见，见 FLASH_PARENT_BONES 注释）；
@@ -187,20 +259,27 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 		//     枪口焰 + 弹壳甩出 —— 那会变成"举枪空放一发"。所以这时候把**特效骨压掉**
 		//     （火焰平面/速度线/弹壳），只留端枪的姿势。
 		Entity poseEntity = getCurrentEntity();
-		// 近战特效平面：按客户端权威近战时钟决定这一步该不该显示。
-		// 必须在 super 之前写 scale，GeckoLib 才会把值记进这一帧的矩阵。
-		if (currentFrame && BowgunCloseCombatEffectLayer.isEffectBone(name)) {
-			BowgunCloseCombatEffectLayer.applyScheduledVisibility(bone, renderedEntity, partialTick);
-		}
 		// 是否开火必须是**全局 FIRE 状态**，不能乘上 `upper`：专注射击是全身动画，
 		// upper 层为空；上一版用 `upper && isFiring` 会把专注开火的枪口焰也误判成“没开火”。
 		boolean firing = isFiring(poseEntity);
 		boolean upper = BowgunRig.upperLayerActive(poseEntity);
 		com.mechaniciancombat.client.GunClientState.Entry upperState =
 				poseEntity == null ? null : com.mechaniciancombat.client.GunClientState.get(poseEntity.getId());
+		boolean mortarFiring = upperState != null && upperState.active()
+				&& upperState.state == TkGun.State.MORTAR_FIRE;
+		if (SKILL_PART_BONES.contains(name)) {
+			if (!mortarFiring) {
+				hide(bone);
+			} else if ("fire_skill".equals(name)) {
+				bone.setScaleX(1.0F);
+				bone.setScaleY(1.0F);
+				bone.setScaleZ(1.0F);
+			}
+		}
 		boolean bodyLocked = upper && poseEntity != null
 				&& !com.mechaniciancombat.client.GunClientState.focusish(poseEntity.getId())
-				&& !isFullBodyState(upperState);
+				&& !isFullBodyState(upperState)
+				&& (upperState == null || upperState.state != TkGun.State.MELEE);
 		// idle_lower 保留了作者完整 idle 的 body.rotation.y=45°。它只适合全身 idle；
 		// 和 stand_shooting_hold 叠层时会把整个上半身一起拧右约 45°。
 		if (bodyLocked && "body".equals(name)) {
@@ -211,14 +290,22 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 		}
 		boolean chestBobTransform = false;
 		float chestBobPx = 0.0F;
-		if (bodyLocked && CHEST_BONE.equals(name)) {
+		if (com.mechaniciancombat.client.LocomotionIsolationDebug
+				.manualChestBobEnabled()
+				&& CHEST_BONE.equals(name)
+				&& !(poseEntity instanceof net.minecraft.world.entity.player.Player meleePlayer
+						&& TkGun.isMeleeWeapon(meleePlayer))) {
+			float bobWeight = TkGunClient.walkBobWeight(poseEntity.getId());
 			String walk = TkGunClient.walkAnimation(poseEntity.getId());
-			if (walk != null && walk.startsWith("walk_")) {
+			boolean authoredUpperWalk = bodyLocked && walk != null
+					&& walk.startsWith("walk_");
+			// Once upper stops owning the body, keep fading the same manual offset
+			// instead of removing it on the controller handoff frame.
+			boolean fadingOut = bobWeight > 0.0F && bobWeight < 1.0F;
+			if (authoredUpperWalk || fadingOut) {
 				// 把作者 walk_* 的 chest.position.y 曲线叠加到腰射上半身。
-				chestBobPx = walkChestBobPx(TkGunClient.walkPhase(poseEntity.getId()));
-				// 这段位移只属于 chest 子树。renderRecursively 自己 push/pop，
-				// 但本方法在 super 之前操作 poseStack，必须在调用返回后配对恢复，
-				// 否则 body 的后续同级骨骼会继承胸部 bob 位移。
+				chestBobPx = walkChestBobPx(TkGunClient.walkPhase(poseEntity.getId()))
+						* bobWeight;
 				poseStack.pushPose();
 				poseStack.translate(0.0F, chestBobPx / 16.0F, 0.0F);
 				chestBobTransform = true;
@@ -226,7 +313,7 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 		}
 
 		// —— 视角跟随（作者 v4 素材的 Molang）**只读验收**：值现在是 GeckoLib 求出来的 ——
-		// 见 `client/TkGunMolang`（它把那 4 个 query 对 tkgun rig 的实现补上了）。
+		// 见 `client/TkGunMolang`（它把那 4 个 query 对 mechaniciancombat rig 的实现补上了）。
 		// 这里只把"实际落到骨头上的角度"和"按公式该是多少"并排打出来，方便一眼看出 Molang 有没有生效。
 		if (local && VERBOSE && VIEW_FOLLOW_BONES.contains(name) && poseEntity != null) {
 			long now = poseEntity.level().getGameTime();
@@ -236,9 +323,9 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 				lastViewLogTick.put(name, now);
 				float pitch = poseEntity.getXRot();
 				float delta = poseEntity instanceof net.minecraft.world.entity.LivingEntity living
-						? net.minecraft.util.Mth.wrapDegrees(living.yHeadRot - living.yBodyRot)
+						? net.minecraft.util.Mth.wrapDegrees(living.getYHeadRot() - living.yBodyRot)
 						: 0.0F;
-				TkGun.LOGGER.info("[tkgun] 跟随视角 {}：骨 rotX={}° / rotY={}° ｜ 实体 pitch={}° 头身差={}°"
+				TkGun.LOGGER.info("[mechaniciancombat] 跟随视角 {}：骨 rotX={}° / rotY={}° ｜ 实体 pitch={}° 头身差={}°"
 								+ "（Molang 生效的话 rotX≈pitch/3{}：chest 才有；rotY≈头身差/{}）",
 						name, r(bone.getRotX()), r(bone.getRotY()), r(pitch), r(delta),
 						CHEST_BONE.equals(name) ? "" : "（body 没有纵向）",
@@ -246,14 +333,16 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 			}
 		}
 
-		if (firing && FLASH_PARENT_BONES.contains(name)) {
+		if (REMOVED_DASH_BONES.contains(name)) {
+			hide(bone);
+		} else if (firing && FLASH_PARENT_BONES.contains(name)) {
 			bone.setScaleX(1.0F);
 			bone.setScaleY(1.0F);
 			bone.setScaleZ(1.0F);
 		} else if (!firing && (FLASH_PARENT_BONES.contains(name)
 				|| FLASH_EFFECT_BONES.contains(name))) {
 			// 只要不在 FIRE 状态，父骨和特效子骨都压掉。这样 FIRE→IDLE 的过渡帧、
-			// 翻滚、滑铲、换弹和腰射松右键都不会漏出一帧枪口焰/速度线。
+			// 翻滚、滑铲、换弹和腰射松右键都不会漏出一帧枪口焰。
 			hide(bone);
 		}
 		if (SHELL_BONES.contains(name)) {
@@ -281,7 +370,6 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 		if (currentFrame && AIM_BONE.equals(name)) {
 			org.joml.Vector3d wp = bone.getWorldPosition();
 			lastAimPos = new Vec3(wp.x, wp.y, wp.z);
-            AIM_POSITIONS.put(renderedEntity.getId(), new LocatorSample(lastAimPos, renderedEntity.level().getGameTime()));
 		}
 		if (currentFrame && MUZZLE_BONE.equals(name)) {
 			Matrix4f m = poseStack.last().pose();
@@ -293,7 +381,7 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 			Vector3f d = m.transformDirection(new Vector3f(0.0F, 0.0F, -1.0F), new Vector3f());
 			lastMuzzlePos = new Vec3(wp.x, wp.y, wp.z);
 		}
-		// 诊断（-Dtkgun.demo 才打）：候选点对照，定下来之后可以删
+		// 诊断（-Dmechaniciancombat.demo 才打）：候选点对照，定下来之后可以删
 		if (local && MUZZLE_BONE.equals(name) && VERBOSE && (probe++ % 60) == 0) {
 			Matrix4f m = poseStack.last().pose();
 			Vec3 cam0 = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
@@ -311,92 +399,167 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 				MUZZLE_CANDIDATES[i][1] = cam0.y + q.y;
 				MUZZLE_CANDIDATES[i][2] = cam0.z + q.z;
 			}
-			TkGun.LOGGER.info("[tkgun] 枪口候选：GeckoLib=({}, {}, {}) 绝对pivot=({}, {}, {}) 相对差=({}, {}, {}) 不补=({}, {}, {})",
+			TkGun.LOGGER.info("[mechaniciancombat] 枪口候选：GeckoLib=({}, {}, {}) 绝对pivot=({}, {}, {}) 相对差=({}, {}, {}) 不补=({}, {}, {})",
 					r(wp.x), r(wp.y), r(wp.z),
 					r(MUZZLE_CANDIDATES[0][0]), r(MUZZLE_CANDIDATES[0][1]), r(MUZZLE_CANDIDATES[0][2]),
 					r(MUZZLE_CANDIDATES[1][0]), r(MUZZLE_CANDIDATES[1][1]), r(MUZZLE_CANDIDATES[1][2]),
 					r(MUZZLE_CANDIDATES[2][0]), r(MUZZLE_CANDIDATES[2][1]), r(MUZZLE_CANDIDATES[2][2]));
 		}
 
+		boolean magBoneAdjusted = false;
+		float savedMagPosX = bone.getPosX();
+		float savedMagScaleX = bone.getScaleX();
+		float savedMagScaleY = bone.getScaleY();
+		float savedMagScaleZ = bone.getScaleZ();
 		if (MAG_BONES.contains(name) && getCurrentEntity() != null) {
+			magBoneAdjusted = true;
 			GunClientState.Entry e = GunClientState.get(getCurrentEntity().getId());
-			int capacity = TkGun.magazineCapacity(e != null && e.focus);
-			int fired = e == null ? 0 : Math.max(0, Math.min(capacity, e.mag));
 			TkGun.State state = e == null ? TkGun.State.IDLE : e.state;
-			// `FIRE` 里一根都不碰：第 N 发的弹链靠动画自己走（理由见上面的 javadoc）。
-			//
-			// **`RELOAD` 里分两种骨头**（2026-10-17 用户第二次报："在满弹匣时奔跑换弹上半身换弹动画
-			// 不完整"）：
-			//   * `change3`（弹夹本体）**一帧都不碰** —— 作者那段 `reload` 就是"旧弹夹滑出 → 0.8333s
-			//     处新弹夹啪一下滑到位（scale 0→1）→ 再收进枪身"，我们按"已打几发"去摆会把它盖掉
-			//     （满弹匣时最明显：按 F 之前它正好被我们藏起来了）；
-			//   * `magazine_1` / `magazine_2`（弹链）**换弹动画里根本没有通道** —— 上一状态“已打满”
-			//     时被我们 `hide()` 藏起来了，不主动显回来，整段换弹就看不到弹链，看着就是"动画不完整"。
-			//     所以按"新弹夹 = 已打 0 发"摆回来，但要**等新弹夹推到位之后**（0.8333s ≈ 17 tick）——
-			//     提前显会看到"弹夹还没插、弹链已经在枪上"。
 			boolean reloading = e != null && (state == TkGun.State.RELOAD || e.reloading);
-			boolean magIn = reloading && e.elapsed >= RELOAD_MAG_IN_TICKS;
-			if (state != TkGun.State.FIRE && (!reloading || magIn)
-					&& !(reloading && "change3".equals(name))) {
-				int shown = magIn ? 0 : fired;   // 换弹里按"新弹夹"摆
-				if (shown >= capacity) {
-					// 弹匣已经打空并卸下：隐藏整组。
-					// 缩父骨 change3 就够（子骨骼跟着），三根都缩只是省得逐个去想。
-					hide(bone);
-				} else {
-					if ("magazine_1".equals(name)) {
-						// 弹链：magazine_1 每发往前一格（0→-3），第 4 发起 magazine_2 接着走
-						// （这几个数就是作者 Focus_shooting2..7 里标的值，单位 = 模型 px）
-						bone.setPosX(-Math.min(shown, 3));
-						show(bone);
-					} else if ("magazine_2".equals(name)) {
-						bone.setPosX(-Math.max(0, shown - 3));
-						show(bone);
-					} else if (state == TkGun.State.OVERHEAT) {
-						// 过热动画只写了 change3 的位移、没写缩放 —— 万一上一段打空后留下的
-						// scale 0 还在，这里把弹夹显回来（用户要的就是"过热时弹夹按实际弹量摆"）。
-						show(bone);
-					}
-					// ⚠️ 架枪（Focus_ready）里 **change3 的 scale 不要动**：作者用它做"弹夹从枪身里
-					//    滑到位"（0 → 0 → 1），显回来反而会看到弹夹一跳。
-					if (local && (lastLoggedState != state || lastLoggedFired != fired)) {
-						lastLoggedState = state;
-						lastLoggedFired = fired;
-						TkGun.LOGGER.info("[tkgun] 弹链/弹夹按实际弹量摆：{} 已打 {} 发 → 骨 {} = x{}px scale{}",
-								state, fired, name, bone.getPosX(), bone.getScaleX());
-					}
+			boolean crouchShooting = e != null
+					&& (e.focus || GunClientState.focusish(poseEntity.getId()));
+			boolean focusMagazinePose = e != null && e.focus
+					&& (state == TkGun.State.FIRE || state == TkGun.State.AIM_HOLD);
+			boolean mergedFocusFire = focusMagazinePose
+					&& TkGun.mergedFocusShot(e.shotIndex, e.maxShotIndex);
+			boolean hideFoldedMagazine = e == null
+					|| (!crouchShooting && !reloading)
+					|| state == TkGun.State.OVERHEAT
+					|| state == TkGun.State.OVER
+					|| state.isMortar();
+			if (hideFoldedMagazine) {
+				hide(bone);
+			} else if (reloading || state.isAimDeploy()) {
+				// Let authored reload / deploy clips own change3 slide & scale;
+				// keep magazine_1/2 aligned at full-chain pose under change3 so
+				// they reveal seamlessly with their parent without delayed pops.
+				if ("magazine_1".equals(name) || "magazine_2".equals(name)) {
+					bone.setPosX(0.0F);
+					show(bone);
 				}
+			} else if (focusMagazinePose) {
+				if (e.shotIndex <= 3) {
+					show(bone);
+					if ("magazine_1".equals(name) || "magazine_2".equals(name)) {
+						bone.setPosX(0.0F);
+					}
+				} else if (mergedFocusFire) {
+					show(bone);
+					int firstChainEnd = Math.max(3, e.maxShotIndex - 4);
+					boolean firstChainPhase = e.shotIndex <= firstChainEnd;
+					if ("magazine_1".equals(name)) {
+						if (firstChainPhase) {
+							bone.setPosX(bone.getPosX() - (e.shotIndex - 4));
+						}
+					} else if ("magazine_2".equals(name)) {
+						if (firstChainPhase) {
+							bone.setPosX(0.0F);
+						} else {
+							int secondChainStart = e.maxShotIndex - 3;
+							bone.setPosX(bone.getPosX() - (e.shotIndex - secondChainStart));
+						}
+					}
+				} else if (e.shotIndex < e.maxShotIndex) {
+					show(bone);
+				}
+				// Final focus shot (Focus_shooting7) owns its own eject/hide motion.
 			}
 		}
 
-		super.renderRecursively(poseStack, animatable, bone, type, bufferSource, bufferSource.getBuffer(type), isReRender, partialTick,
+		if (currentFrame && ROOT_BONE.equals(name)
+				&& renderedEntity instanceof AbstractClientPlayer player) {
+			applyWeaponPoseSmoothing(player, partialTick);
+		}
+		boolean coupledStrafeAdjusted = false;
+		float savedStrafeRotY = bone.getRotY();
+		float savedStrafeRotZ = bone.getRotZ();
+		if (currentFrame && renderedEntity != null) {
+			int eid = renderedEntity.getId();
+			float strafeYawRad = TkGunClient.coupledSprintYawRad(eid, partialTick);
+			float strafeBankRad = TkGunClient.coupledSprintBankRad(eid, partialTick);
+			if (Math.abs(strafeYawRad) > 1.0E-4F || Math.abs(strafeBankRad) > 1.0E-4F) {
+				if (ROOT_BONE.equals(name)) {
+					// Positive strafeYawRad = moving right; negative GeoBone rotY turns right,
+					// negative rotZ banks right into the sprint turn.
+					bone.setRotY(savedStrafeRotY - strafeYawRad);
+					bone.setRotZ(savedStrafeRotZ - strafeBankRad);
+					coupledStrafeAdjusted = true;
+				} else if ("head".equals(name)) {
+					// Counter-rotate head back toward the crosshair within natural neck limits.
+					float maxNeckRad = (float) Math.toRadians(62.0D);
+					float headCounter = net.minecraft.util.Mth.clamp(
+							strafeYawRad, -maxNeckRad, maxNeckRad);
+					bone.setRotY(savedStrafeRotY + headCounter);
+					coupledStrafeAdjusted = true;
+				}
+			}
+		}
+		super.renderRecursively(poseStack, animatable, bone, type, bufferSource, buffer, isReRender, partialTick,
 				packedLight, packedOverlay, red, green, blue, alpha);
+		// Sample locator world positions AFTER super.renderRecursively updates
+		// GeckoLib's bone world matrix for the current frame (avoids 1-frame lag).
+		if (currentFrame && E1_BONE.equals(name)) {
+			org.joml.Vector3d world = bone.getWorldPosition();
+			E1_POSITIONS.put(renderedEntity.getId(),
+					new LocatorSample(new Vec3(
+							world.x, world.y, world.z),
+							renderedEntity.level().getGameTime()));
+		}
+		if (currentFrame && EFFECTS_BONE.equals(name)) {
+			org.joml.Vector3d world = bone.getWorldPosition();
+			Vec3 effectsPos = new Vec3(world.x, world.y, world.z);
+			EFFECTS_POSITIONS.put(renderedEntity.getId(),
+					new LocatorSample(effectsPos,
+							renderedEntity.level().getGameTime()));
+			if (renderedEntity instanceof net.minecraft.world.entity.player.Player player) {
+				com.mechaniciancombat.client.ThunderHammerParticleEvents
+						.onEffectsLocatorUpdated(player, effectsPos);
+			}
+		}
+		if (currentFrame && EFFECT_1_BONE.equals(name)) {
+			org.joml.Vector3d world = bone.getWorldPosition();
+			EFFECT_1_POSITIONS.put(renderedEntity.getId(),
+					new LocatorSample(new Vec3(
+							world.x, world.y, world.z),
+							renderedEntity.level().getGameTime()));
+		}
+		if (currentFrame && EFFECT_2_BONE.equals(name)) {
+			org.joml.Vector3d world = bone.getWorldPosition();
+			EFFECT_2_POSITIONS.put(renderedEntity.getId(),
+					new LocatorSample(new Vec3(
+							world.x, world.y, world.z),
+							renderedEntity.level().getGameTime()));
+		}
+		if (currentFrame && "arm_left".equals(name)) {
+			org.joml.Vector3d world = bone.getWorldPosition();
+			ARM_LEFT_POSITIONS.put(renderedEntity.getId(),
+					new LocatorSample(new Vec3(world.x, world.y, world.z),
+							renderedEntity.level().getGameTime()));
+		}
 		if (currentFrame && POSE_BONES.contains(name)) {
 			playerPose.put(name, new BowgunPlayerAnimatorPose.BonePose(
 					bone.getPosX(), bone.getPosY() + chestBobPx, bone.getPosZ(),
 					bone.getRotX(), bone.getRotY(), bone.getRotZ(),
 					bone.getPivotX(), bone.getPivotY(), bone.getPivotZ()));
 		}
+		if (coupledStrafeAdjusted) {
+			bone.setRotY(savedStrafeRotY);
+			bone.setRotZ(savedStrafeRotZ);
+		}
+		if (magBoneAdjusted) {
+			bone.setPosX(savedMagPosX);
+			bone.setScaleX(savedMagScaleX);
+			bone.setScaleY(savedMagScaleY);
+			bone.setScaleZ(savedMagScaleZ);
+		}
 		if (currentFrame && ROOT_BONE.equals(name)) {
-			BowgunPlayerAnimatorPose.capture(renderedEntity.getId(), playerPose);
-		}
-		if (currentFrame && MUZZLE_BONE.equals(name)) {
-			// GeckoLib updates the tracked world matrix inside super; reading it before
-			// that call returns the previous frame (or another player's position).
-			org.joml.Vector3d position = bone.getWorldPosition();
-			LOCATOR_POSITIONS.put(renderedEntity.getId(), new LocatorSample(
-					new Vec3(position.x, position.y, position.z), renderedEntity.level().getGameTime()));
-		}
-		if (currentFrame && "arm_left".equals(name)) {
-			org.joml.Vector3d position = bone.getWorldPosition();
-			ARM_LEFT_POSITIONS.put(renderedEntity.getId(), new LocatorSample(
-					new Vec3(position.x, position.y, position.z), renderedEntity.level().getGameTime()));
-		}
-		if (currentFrame && "effects".equals(name)) {
-			org.joml.Vector3d position = bone.getWorldPosition();
-			EFFECTS_POSITIONS.put(renderedEntity.getId(), new LocatorSample(
-					new Vec3(position.x, position.y, position.z),
-					renderedEntity.level().getGameTime()));
+			net.minecraft.resources.ResourceLocation animationResource =
+					renderedEntity instanceof net.minecraft.world.entity.player.Player player
+							? TkGun.definition(player).animationResource()
+							: TkGun.id("animations/entity/bowgun_rig.animation.json");
+			BowgunPlayerAnimatorPose.capture(
+					renderedEntity.getId(), animationResource, playerPose,
+					animatable.currentPlayerPoseAnimations());
 		}
 		if (chestBobTransform) {
 			poseStack.popPose();
@@ -405,18 +568,19 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 		// 用 locator - aim 得到视觉枪管中心线，而不是假设枪沿 locator 的局部 -Z。
 		if (currentFrame && ROOT_BONE.equals(name)
 				&& lastAimPos != null && lastMuzzlePos != null) {
+			LOCATOR_POSITIONS.put(renderedEntity.getId(),
+					new LocatorSample(lastMuzzlePos, renderedEntity.level().getGameTime()));
+			AIM_POSITIONS.put(renderedEntity.getId(),
+					new LocatorSample(lastAimPos, renderedEntity.level().getGameTime()));
 			Vec3 dir = lastMuzzlePos.subtract(lastAimPos);
 			if (local && dir.lengthSqr() > 1.0E-8D) {
-				TkGunClient.captureMuzzle(lastAimPos, lastMuzzlePos, dir.normalize());
+				TkGunClient.captureMuzzle(renderedEntity.getId(), lastAimPos,
+						lastMuzzlePos, dir.normalize());
 			}
 		}
 	}
 
 	/** Latest rendered gun locator, rejected when the model has not rendered recently. */
-    public static Vec3 aimPosition(int playerId) {
-        Minecraft client = Minecraft.getInstance(); LocatorSample sample = AIM_POSITIONS.get(playerId);
-        return client.level == null || sample == null || Math.abs(client.level.getGameTime() - sample.worldTime()) > 3L ? null : sample.position();
-    }
 	public static Vec3 locatorPosition(int playerId) {
 		Minecraft client = Minecraft.getInstance();
 		LocatorSample sample = LOCATOR_POSITIONS.get(playerId);
@@ -427,7 +591,18 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 		return sample.position;
 	}
 
-	/** 灵魂锚锁链起点（左臂动画后的世界坐标）；模型最近没有渲染时返回 null。 */
+	/** Latest rendered near-end aim locator, rejected when stale. */
+	public static Vec3 aimPosition(int playerId) {
+		Minecraft client = Minecraft.getInstance();
+		LocatorSample sample = AIM_POSITIONS.get(playerId);
+		if (client.level == null || sample == null
+				|| Math.abs(client.level.getGameTime() - sample.worldTime()) > 3L) {
+			return null;
+		}
+		return sample.position;
+	}
+
+	/** Latest animated {@code arm_left} origin, rejected when stale. */
 	public static Vec3 armLeftPosition(int playerId) {
 		Minecraft client = Minecraft.getInstance();
 		LocatorSample sample = ARM_LEFT_POSITIONS.get(playerId);
@@ -435,18 +610,81 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 				|| Math.abs(client.level.getGameTime() - sample.worldTime()) > 3L) {
 			return null;
 		}
-		return sample.position();
+		return sample.position;
 	}
 
-	/** 动力剑/技能特效定位器；模型最近没有渲染时返回 null。 */
-	public static Vec3 effectsPosition(int playerId) {
+	/** Latest rendered root-level E1 marker, rejected when stale. */
+	public static Vec3 e1Position(int playerId) {
 		Minecraft client = Minecraft.getInstance();
-		LocatorSample sample = EFFECTS_POSITIONS.get(playerId);
+		LocatorSample sample = E1_POSITIONS.get(playerId);
 		if (client.level == null || sample == null
 				|| Math.abs(client.level.getGameTime() - sample.worldTime()) > 3L) {
 			return null;
 		}
-		return sample.position();
+		return sample.position;
+	}
+
+	/** Latest authored Great-sword effects locator, rejected when stale. */
+	public static Vec3 effectsPosition(int playerId) {
+		return samplePosition(EFFECTS_POSITIONS, playerId);
+	}
+
+	/** Resolve a hammer / weapon particle marker against its authored bone. */
+	public static Vec3 authoredEffectPosition(int playerId,
+			String locator) {
+		return switch (locator == null ? "" : locator) {
+			case "aim" -> aimPosition(playerId);
+			case "EFFECT_1" -> samplePosition(
+					EFFECT_1_POSITIONS, playerId);
+			case "EFFECT_2" -> samplePosition(
+					EFFECT_2_POSITIONS, playerId);
+			case "effects" -> effectsPosition(playerId);
+			default -> locatorPosition(playerId);
+		};
+	}
+
+	private static Vec3 samplePosition(
+			Map<Integer, LocatorSample> positions, int playerId) {
+		Minecraft client = Minecraft.getInstance();
+		LocatorSample sample = positions.get(playerId);
+		if (client.level == null || sample == null
+				|| Math.abs(client.level.getGameTime() - sample.worldTime()) > 3L) {
+			return null;
+		}
+		return sample.position;
+	}
+
+	/**
+	 * First-person item rendering uses the same rig geometry. Accept its marker
+	 * only when the resolved point is physically near the player, which rejects
+	 * root-local coordinates from renderers that do not expose world space.
+	 */
+	public static void acceptFirstPersonEffectsPosition(int playerId,
+			Vec3 position) {
+		acceptFirstPersonEffectPosition(playerId, "effects", position);
+	}
+
+	public static void acceptFirstPersonEffectPosition(int playerId,
+			String locator, Vec3 position) {
+		Minecraft client = Minecraft.getInstance();
+		if (client.level == null || client.player == null
+				|| client.player.getId() != playerId || position == null
+				|| position.distanceToSqr(
+						client.player.getEyePosition()) > 16.0D) {
+			return;
+		}
+		Map<Integer, LocatorSample> target = switch (
+				locator == null ? "" : locator) {
+			case "EFFECT_1" -> EFFECT_1_POSITIONS;
+			case "EFFECT_2" -> EFFECT_2_POSITIONS;
+			default -> EFFECTS_POSITIONS;
+		};
+		target.put(playerId,
+				new LocatorSample(position, client.level.getGameTime()));
+		if (target == EFFECTS_POSITIONS) {
+			com.mechaniciancombat.client.ThunderHammerParticleEvents
+					.onEffectsLocatorUpdated(client.player, position);
+		}
 	}
 
 	/**
@@ -477,16 +715,57 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 		return v0 + (v1 - v0) * ((t - t0) / (t1 - t0));
 	}
 
+	private void applyWeaponPoseSmoothing(
+			AbstractClientPlayer player, float partialTick) {
+		Map<String, BowgunPlayerAnimatorPose.BonePose> raw = new HashMap<>();
+		for (String boneName : POSE_BONES) {
+			getGeoModel().getBone(boneName).ifPresent(bone ->
+					raw.put(boneName, new BowgunPlayerAnimatorPose.BonePose(
+							bone.getPosX(), bone.getPosY(), bone.getPosZ(),
+							bone.getRotX(), bone.getRotY(), bone.getRotZ(),
+							bone.getPivotX(), bone.getPivotY(),
+							bone.getPivotZ())));
+		}
+		GunClientState.Entry entry = GunClientState.get(player.getId());
+		boolean secondaryMotion =
+				com.mechaniciancombat.client.LocomotionIsolationDebug
+						.secondaryMotionEnabled()
+				&& (entry == null
+				|| entry.state == TkGun.State.IDLE && !entry.airborneIdle);
+		Map<String, BowgunPlayerAnimatorPose.BonePose> smoothed =
+				PlayerLocomotionSmoother.smoothWeapon(
+						player, raw, partialTick, secondaryMotion);
+		for (Map.Entry<String, BowgunPlayerAnimatorPose.BonePose> pose
+				: smoothed.entrySet()) {
+			getGeoModel().getBone(pose.getKey()).ifPresent(bone -> {
+				BowgunPlayerAnimatorPose.BonePose value = pose.getValue();
+				bone.setPosX(value.x());
+				bone.setPosY(value.y());
+				bone.setPosZ(value.z());
+				bone.setRotX(value.rotX());
+				bone.setRotY(value.rotY());
+				bone.setRotZ(value.rotZ());
+			});
+		}
+	}
+
 	private static boolean isFullBodyState(com.mechaniciancombat.client.GunClientState.Entry e) {
 		return e != null && (e.state == TkGun.State.RELOAD
-				|| e.state == TkGun.State.ROLL
-				|| e.state == TkGun.State.ROLL_TO_IDLE
-				|| e.state == TkGun.State.SLIDE
-				|| e.state == TkGun.State.SLIDE_READY
-				|| e.state == TkGun.State.OVERHEAT
-				|| e.state == TkGun.State.OVER || e.state == TkGun.State.MELEE
-                || e.state == TkGun.State.FORTRESS_SKILL_LOAD || e.state == TkGun.State.FORTRESS_SKILL_READY_GATHER
-                || e.state == TkGun.State.FORTRESS_SKILL_GATHER || e.state == TkGun.State.FORTRESS_SKILL_HIT);
+				|| (e.state.isFullBodyClip() && e.state != TkGun.State.INSPECT));
+	}
+
+	private static boolean animationOwnsBodyChannel(
+			Entity entity, BowgunRig animatable, String channel) {
+		if (!(entity instanceof net.minecraft.world.entity.player.Player player)) {
+			return false;
+		}
+		var resource = TkGun.definition(player).animationResource();
+		for (String animation : animatable.currentPlayerPoseAnimations()) {
+			if (BowgunPlayerAnimatorPose.hasChannel(resource, animation, channel)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	// 2026-10-17：**第四十二/四十三轮的 chest 俯仰补偿整段撤销**（用户："撤销 42 与 43 轮俯仰角的修正"）。
@@ -569,9 +848,9 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 	private static int lastLoggedFired = -1;
 	private static TkGun.State lastLoggedState = null;
 	private static int probe;
-	/** 诊断日志开关：`-Dtkgun.demo=1`（自动演示）或 `-Dtkgun.verbose=1`（只看日志不自动按键）。 */
-	private static final boolean VERBOSE = System.getProperty("tkgun.demo") != null
-			|| System.getProperty("tkgun.verbose") != null;
+	/** 诊断日志开关：`-Dmechaniciancombat.demo=1`（自动演示）或 `-Dmechaniciancombat.verbose=1`（只看日志不自动按键）。 */
+	private static final boolean VERBOSE = System.getProperty("mechaniciancombat.demo") != null
+			|| System.getProperty("mechaniciancombat.verbose") != null;
 
 	// ---------------------------------------------------------------- 视角跟随（作者 v4 的 Molang）只读验收
 	/** 打印用的两根骨头（值由 `client/TkGunMolang` 补的那 4 个 query 算出来）。 */

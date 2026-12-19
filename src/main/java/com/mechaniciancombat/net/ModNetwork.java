@@ -7,8 +7,11 @@ import net.minecraftforge.network.NetworkDirection;
 import net.minecraftforge.network.NetworkRegistry;
 import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
+import java.util.LinkedHashMap;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
@@ -17,6 +20,8 @@ public final class ModNetwork {
     private static final String VERSION = "forge-r994-2";
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation("tkgun", "main"), () -> VERSION, VERSION::equals, VERSION::equals);
+    private static final AtomicInteger NEXT_PACKET_ID = new AtomicInteger();
+    private static final Map<PacketType<?>, PacketCodec<?>> PAYLOAD_CODECS = new LinkedHashMap<>();
     private static final Map<PacketType<?>, BiConsumer<?, ServerContext>> SERVER = new HashMap<>();
     private static final Map<PacketType<?>, Consumer<?>> CLIENT = new HashMap<>();
 
@@ -33,51 +38,20 @@ public final class ModNetwork {
     }
 
     public static void register() {
-        register(0, GunFirePayload.ID, GunFirePayload.CODEC, NetworkDirection.PLAY_TO_SERVER);
-        register(1, GunFocusPayload.ID, GunFocusPayload.CODEC, NetworkDirection.PLAY_TO_SERVER);
-        register(2, GunReloadPayload.ID, GunReloadPayload.CODEC, NetworkDirection.PLAY_TO_SERVER);
-        register(3, GunRollPayload.ID, GunRollPayload.CODEC, NetworkDirection.PLAY_TO_SERVER);
-        register(4, OpenAmmoStoragePayload.ID, OpenAmmoStoragePayload.CODEC, NetworkDirection.PLAY_TO_SERVER);
-        register(5, SwitchAmmoPayload.ID, SwitchAmmoPayload.CODEC, NetworkDirection.PLAY_TO_SERVER);
-        register(6, CombatBackpackFirePayload.ID, CombatBackpackFirePayload.CODEC, NetworkDirection.PLAY_TO_SERVER);
-        register(7, GunStatePayload.ID, GunStatePayload.CODEC, NetworkDirection.PLAY_TO_CLIENT);
-        register(8, GunHitMarkerPayload.ID, GunHitMarkerPayload.CODEC, NetworkDirection.PLAY_TO_CLIENT);
-        register(9, GunDemoPayload.ID, GunDemoPayload.CODEC, NetworkDirection.PLAY_TO_CLIENT);
-        register(10, CombatBackpackFireResultPayload.ID, CombatBackpackFireResultPayload.CODEC, NetworkDirection.PLAY_TO_CLIENT);
-        register(11, CombatBackpackStatusPayload.ID, CombatBackpackStatusPayload.CODEC, NetworkDirection.PLAY_TO_CLIENT);
-        // Animation keyframe sound names are reported from the client to server for validation.
-        register(12, GunSoundPayload.ID, GunSoundPayload.CODEC, NetworkDirection.PLAY_TO_SERVER);
-        register(13, GunJumpPayload.ID, GunJumpPayload.CODEC, NetworkDirection.PLAY_TO_SERVER);
-        register(14, GunMeleePayload.ID, GunMeleePayload.CODEC, NetworkDirection.PLAY_TO_SERVER);
-        register(15, MeleeImpactPayload.ID, MeleeImpactPayload.CODEC, NetworkDirection.PLAY_TO_CLIENT);
-        register(16, FortressSkillCooldownPayload.ID, FortressSkillCooldownPayload.CODEC, NetworkDirection.PLAY_TO_CLIENT);
-        register(17, LocatorShriekPayload.ID, LocatorShriekPayload.CODEC, NetworkDirection.PLAY_TO_CLIENT);
-        register(18, CombatBackpackViewPayload.ID, CombatBackpackViewPayload.CODEC, NetworkDirection.PLAY_TO_SERVER);
-        register(19, WarBannerSkillPayload.ID, WarBannerSkillPayload.CODEC, NetworkDirection.PLAY_TO_CLIENT);
-        register(20, WarBannerAnchorPayload.ID, WarBannerAnchorPayload.CODEC, NetworkDirection.PLAY_TO_SERVER);
-        register(21, JumpBackpackPayload.ID, JumpBackpackPayload.CODEC, NetworkDirection.PLAY_TO_SERVER);
-        register(22, MissileBoxPayload.ID, MissileBoxPayload.CODEC, NetworkDirection.PLAY_TO_SERVER);
-        register(23, HunterSpearSkillPayload.ID, HunterSpearSkillPayload.CODEC, NetworkDirection.PLAY_TO_CLIENT);
-        register(24, HunterSpearAnchorPayload.ID, HunterSpearAnchorPayload.CODEC, NetworkDirection.PLAY_TO_SERVER);
-        register(25, SoulAnchorInputPayload.ID, SoulAnchorInputPayload.CODEC, NetworkDirection.PLAY_TO_SERVER);
-        register(26, SoulAnchorSkillPayload.ID, SoulAnchorSkillPayload.CODEC, NetworkDirection.PLAY_TO_CLIENT);
-        register(27, SoulAnchorStatusPayload.ID, SoulAnchorStatusPayload.CODEC, NetworkDirection.PLAY_TO_CLIENT);
-        register(28, KineticSwordMovementPayload.ID, KineticSwordMovementPayload.CODEC, NetworkDirection.PLAY_TO_SERVER);
-        register(29, ArmorAbilityPayload.ID, ArmorAbilityPayload.CODEC, NetworkDirection.PLAY_TO_CLIENT);
-        register(30, RecipeEditorActionPayload.ID, RecipeEditorActionPayload.CODEC, NetworkDirection.PLAY_TO_SERVER);
-        register(31, SoulChainPayload.ID, SoulChainPayload.CODEC, NetworkDirection.PLAY_TO_CLIENT);
-        register(32, HelmetTogglePayload.ID, HelmetTogglePayload.CODEC, NetworkDirection.PLAY_TO_SERVER);
-        register(33, HelmetStatePayload.ID, HelmetStatePayload.CODEC, NetworkDirection.PLAY_TO_CLIENT);
-        register(34, KineticStancePayload.ID, KineticStancePayload.CODEC, NetworkDirection.PLAY_TO_SERVER);
-        register(35, ArmorDressingStatePayload.ID, ArmorDressingStatePayload.CODEC, NetworkDirection.PLAY_TO_CLIENT);
-        register(36, ArmorDressingMountPayload.ID, ArmorDressingMountPayload.CODEC, NetworkDirection.PLAY_TO_CLIENT);
-        register(37, ArmorDressingUnequipPayload.ID, ArmorDressingUnequipPayload.CODEC, NetworkDirection.PLAY_TO_SERVER);
-        register(38, ArmorDressingDismountPayload.ID, ArmorDressingDismountPayload.CODEC, NetworkDirection.PLAY_TO_SERVER);
+        // Payloads are registered from the upstream PayloadTypeRegistry calls.
     }
 
     @SuppressWarnings("unchecked")
-    private static <T extends ModPacket> void register(int id, PacketType<T> type, PacketCodec<T> codec, NetworkDirection direction) {
-        CHANNEL.registerMessage(id, type.packetClass(), codec.encoder(), codec.decoder(), (packet, supplier) -> {
+    public static <T extends ModPacket> void registerPayload(PacketType<T> type,
+            PacketCodec<? super T> codec, NetworkDirection direction) {
+        if (PAYLOAD_CODECS.containsKey(type)) {
+            return;
+        }
+        PacketCodec<T> typedCodec = (PacketCodec<T>) codec;
+        PAYLOAD_CODECS.put(type, typedCodec);
+        int id = NEXT_PACKET_ID.getAndIncrement();
+        CHANNEL.registerMessage(id, type.packetClass(), typedCodec.encoder(),
+                typedCodec.decoder(), (packet, supplier) -> {
             var context = supplier.get();
             context.enqueueWork(() -> {
                 if (context.getDirection() == NetworkDirection.PLAY_TO_SERVER) {
@@ -90,11 +64,24 @@ public final class ModNetwork {
                 }
             });
             context.setPacketHandled(true);
-        }, java.util.Optional.ofNullable(direction));
+        }, Optional.ofNullable(direction));
     }
 
     public static void send(ServerPlayer player, ModPacket packet) {
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), packet);
+    }
+
+    /** GameTest hook: dispatch the registered server receiver without a socket. */
+    @SuppressWarnings("unchecked")
+    public static <T extends ModPacket> boolean dispatchServerForTest(
+            PacketType<T> type, T payload, ServerPlayer player) {
+        BiConsumer<T, ServerContext> handler =
+                (BiConsumer<T, ServerContext>) SERVER.get(type);
+        if (handler == null || player == null) {
+            return false;
+        }
+        handler.accept(payload, new ServerContext(player));
+        return true;
     }
 
     public static void sendToServer(ModPacket packet) { CHANNEL.sendToServer(packet); }

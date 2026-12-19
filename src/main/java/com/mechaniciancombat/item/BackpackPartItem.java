@@ -1,9 +1,19 @@
 package com.mechaniciancombat.item;
 
+import com.mechaniciancombat.TkGunServer;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.SlotAccess;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
+import net.minecraft.world.inventory.Slot;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.inventory.ClickAction;
+import net.minecraft.ChatFormatting;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.Level;
 import software.bernie.geckolib.animatable.GeoItem;
 import software.bernie.geckolib.core.animatable.instance.AnimatableInstanceCache;
 import software.bernie.geckolib.core.animation.AnimatableManager;
@@ -18,20 +28,16 @@ public final class BackpackPartItem extends Item implements GeoItem {
 		LAUNCHER,
 		AUTO_LAUNCHER,
 		SUMMON_ANTENNA,
-		/** r774 战旗部件。 */
-		BATTLE_BANNER,
-		/** r774 跳跃推进器部件。 */
 		JUMP_THRUSTER,
-		/** r774 导弹舱部件（装在跳跃推进器之上）。 */
 		MISSILE_BOX,
-		/** 魔像空投舱（装在召唤天线之上，仅创造模式可直接生成）。 */
+		BATTLE_BANNER,
 		GOLEM_CAPSULE,
-		/** 通用重炮遣迫胶囊（上游 r1421，装在召唤天线之上）。 */
 		FORTRESS_CAPSULE
 	}
 
 	private final Kind kind;
-	private final AnimatableInstanceCache animationCache = GeckoLibUtil.createInstanceCache(this);
+	private final AnimatableInstanceCache animationCache =
+			GeckoLibUtil.createInstanceCache(this);
 
 	public BackpackPartItem(Kind kind, Properties settings) {
 		super(settings);
@@ -42,45 +48,15 @@ public final class BackpackPartItem extends Item implements GeoItem {
 		return kind;
 	}
 
+	public boolean isLauncherKind() {
+		return kind == Kind.LAUNCHER || kind == Kind.AUTO_LAUNCHER
+				|| kind == Kind.SUMMON_ANTENNA || kind == Kind.JUMP_THRUSTER
+				|| kind == Kind.BATTLE_BANNER;
+	}
+
 	@Override
 	public void registerControllers(AnimatableManager.ControllerRegistrar controllers) {
-		// 战旗手持道具由 WarBannerHeldRenderer 手动采样姿态，不需要控制器。
-	}
-
-	@Override
-	public boolean overrideStackedOnOther(ItemStack stack, net.minecraft.world.inventory.Slot slot,
-										  net.minecraft.world.inventory.ClickAction clickAction,
-										  net.minecraft.world.entity.player.Player player) {
-		if (kind == Kind.FORTRESS_CAPSULE
-				&& clickAction == net.minecraft.world.inventory.ClickAction.SECONDARY
-				&& slot != null && slot.hasItem()
-				&& FortressCapsuleBindingData.isFortressGun(slot.getItem())
-				&& player instanceof net.minecraft.server.level.ServerPlayer serverPlayer
-				&& FortressCapsuleBindingData.bindInContainer(serverPlayer, stack, slot.getItem())) {
-			slot.setChanged();
-			return true;
-		}
-		return super.overrideStackedOnOther(stack, slot, clickAction, player);
-	}
-
-	@Override
-	public boolean overrideOtherStackedOnMe(ItemStack stack, ItemStack otherStack,
-											net.minecraft.world.inventory.Slot slot,
-											net.minecraft.world.inventory.ClickAction clickAction,
-											net.minecraft.world.entity.player.Player player,
-											net.minecraft.world.entity.SlotAccess slotAccess) {
-		if (kind == Kind.FORTRESS_CAPSULE
-				&& clickAction == net.minecraft.world.inventory.ClickAction.SECONDARY
-				&& FortressCapsuleBindingData.isFortressGun(otherStack)
-				&& player instanceof net.minecraft.server.level.ServerPlayer serverPlayer
-				&& FortressCapsuleBindingData.bindInContainer(serverPlayer, stack, otherStack)) {
-			if (slot != null) {
-				slot.setChanged();
-			}
-			return true;
-		}
-		return super.overrideOtherStackedOnMe(stack, otherStack, slot, clickAction, player,
-				slotAccess);
+		// The War Banner's held skill prop is manually driven by its renderer.
 	}
 
 	@Override
@@ -88,84 +64,207 @@ public final class BackpackPartItem extends Item implements GeoItem {
 		return animationCache;
 	}
 
-	public boolean isLauncherKind() {
-		return kind == Kind.LAUNCHER || kind == Kind.AUTO_LAUNCHER
-				|| kind == Kind.SUMMON_ANTENNA || kind == Kind.BATTLE_BANNER
-				|| kind == Kind.JUMP_THRUSTER;
+	@Override
+	public boolean isFoil(ItemStack stack) {
+		return super.isFoil(stack)
+				|| (kind == Kind.FORTRESS_CAPSULE
+						&& FortressCapsuleBindingData.hasCapsuleBinding(stack));
 	}
 
-	/** 装在独立槽位的附加部件（不占用发射器槽）。 */
-	public boolean isModuleKind() {
-		return kind == Kind.MISSILE_BOX || kind == Kind.GOLEM_CAPSULE
-				|| kind == Kind.FORTRESS_CAPSULE;
+	@Override
+	public boolean overrideStackedOnOther(ItemStack stack, Slot slot,
+								  ClickAction clickType, Player player) {
+		if (kind == Kind.FORTRESS_CAPSULE && clickType == ClickAction.SECONDARY
+				&& slot != null && slot.hasItem()
+				&& FortressCapsuleBindingData.isFortressGun(slot.getItem())) {
+			if (FortressCapsuleBindingData.bindInContainer(
+					player, stack, slot.getItem())) {
+				slot.setChanged();
+				return true;
+			}
+		}
+		return super.overrideStackedOnOther(stack, slot, clickType, player);
+	}
+
+	@Override
+	public boolean overrideOtherStackedOnMe(ItemStack stack, ItemStack otherStack, Slot slot,
+							 ClickAction clickType, Player player,
+							 SlotAccess cursorStackReference) {
+		if (kind == Kind.FORTRESS_CAPSULE && clickType == ClickAction.SECONDARY
+				&& FortressCapsuleBindingData.isFortressGun(otherStack)) {
+			if (FortressCapsuleBindingData.bindInContainer(
+					player, stack, otherStack)) {
+				if (slot != null) {
+					slot.setChanged();
+				}
+				return true;
+			}
+		}
+		return super.overrideOtherStackedOnMe(stack, otherStack, slot, clickType, player,
+				cursorStackReference);
 	}
 
 	@Override
 	public void appendHoverText(ItemStack stack, net.minecraft.world.level.Level context, List<Component> tooltip,
 							  TooltipFlag type) {
 		super.appendHoverText(stack, context, tooltip, type);
+		boolean expanded = TooltipDetails.isExpanded();
 		if (kind == Kind.LAUNCHER) {
-			tooltip.add(Component.translatable("tooltip.tkgun.portable_launcher.storage"));
-			tooltip.add(Component.translatable("tooltip.tkgun.portable_launcher.ammo"));
-			tooltip.add(Component.translatable("tooltip.tkgun.portable_launcher.trajectory"));
+			TooltipDetails.addSlot(tooltip,
+					"tooltip.mechaniciancombat.portable_launcher.slot");
+			TooltipDetails.addSummary(tooltip,
+					"tooltip.mechaniciancombat.portable_launcher.summary");
+			if (expanded) {
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.portable_launcher.storage");
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.portable_launcher.ammo");
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.portable_launcher.trajectory");
+			} else {
+				TooltipDetails.addShiftDetailsHint(tooltip);
+			}
 		} else if (kind == Kind.AUTO_LAUNCHER) {
-			tooltip.add(Component.translatable("tooltip.tkgun.auto_portable_launcher.storage"));
-			tooltip.add(Component.translatable("tooltip.tkgun.auto_portable_launcher.attack"));
-			tooltip.add(Component.translatable("tooltip.tkgun.auto_portable_launcher.charge"));
+			TooltipDetails.addSlot(tooltip,
+					"tooltip.mechaniciancombat.auto_portable_launcher.slot");
+			TooltipDetails.addSummary(tooltip,
+					"tooltip.mechaniciancombat.auto_portable_launcher.summary");
+			if (expanded) {
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.auto_portable_launcher.attack");
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.auto_portable_launcher.charge");
+			} else {
+				TooltipDetails.addShiftDetailsHint(tooltip);
+			}
 		} else if (kind == Kind.SUMMON_ANTENNA) {
-			tooltip.add(Component.translatable("tooltip.tkgun.summon_antenna.deploy"));
-			tooltip.add(Component.translatable("tooltip.tkgun.summon_antenna.mark"));
-			tooltip.add(Component.translatable("tooltip.tkgun.summon_antenna.cast"));
-		} else if (kind == Kind.BATTLE_BANNER) {
-			tooltip.add(Component.translatable("tooltip.tkgun.war_banner.install"));
-			tooltip.add(Component.translatable("tooltip.tkgun.war_banner.skill"));
-			tooltip.add(Component.translatable("tooltip.tkgun.war_banner.aura"));
+			TooltipDetails.addSlot(tooltip,
+					"tooltip.mechaniciancombat.summon_antenna.slot");
+			TooltipDetails.addSummary(tooltip,
+					"tooltip.mechaniciancombat.summon_antenna.summary");
+			if (expanded) {
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.summon_antenna.deploy");
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.summon_antenna.cast");
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.summon_antenna.capsule");
+			} else {
+				TooltipDetails.addShiftDetailsHint(tooltip);
+			}
 		} else if (kind == Kind.JUMP_THRUSTER) {
-			tooltip.add(Component.translatable("tooltip.tkgun.jump_backpack_thruster.activate"));
-			tooltip.add(Component.translatable("tooltip.tkgun.jump_backpack_thruster.steer"));
-			tooltip.add(Component.translatable("tooltip.tkgun.jump_backpack_thruster.restriction"));
+			TooltipDetails.addSlot(tooltip,
+					"tooltip.mechaniciancombat.jump_backpack_thruster.slot");
+			TooltipDetails.addSummary(tooltip,
+					"tooltip.mechaniciancombat.jump_backpack_thruster.summary");
+			if (expanded) {
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.jump_backpack_thruster.activate");
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.jump_backpack_thruster.steer");
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.jump_backpack_thruster.restriction");
+			} else {
+				TooltipDetails.addShiftDetailsHint(tooltip);
+			}
 		} else if (kind == Kind.MISSILE_BOX) {
-			tooltip.add(Component.translatable("tooltip.tkgun.missile_box.install"));
-			tooltip.add(Component.translatable("tooltip.tkgun.missile_box.mark"));
-			tooltip.add(Component.translatable("tooltip.tkgun.missile_box.fire"));
+			TooltipDetails.addSlot(tooltip,
+					"tooltip.mechaniciancombat.missile_box.slot");
+			TooltipDetails.addSummary(tooltip,
+					"tooltip.mechaniciancombat.missile_box.summary");
+			if (expanded) {
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.missile_box.install");
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.missile_box.mark");
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.missile_box.fire");
+			} else {
+				TooltipDetails.addShiftDetailsHint(tooltip);
+			}
+		} else if (kind == Kind.BATTLE_BANNER) {
+			TooltipDetails.addSlot(tooltip,
+					"tooltip.mechaniciancombat.war_banner.slot");
+			TooltipDetails.addSummary(tooltip,
+					"tooltip.mechaniciancombat.war_banner.summary");
+			if (expanded) {
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.war_banner.skill");
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.war_banner.aura");
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.war_banner.totem");
+			} else {
+				TooltipDetails.addShiftDetailsHint(tooltip);
+			}
 		} else if (kind == Kind.GOLEM_CAPSULE) {
-			tooltip.add(Component.translatable("tooltip.tkgun.golem_capsule.install"));
-			tooltip.add(Component.translatable("tooltip.tkgun.golem_capsule.summon"));
-			tooltip.add(Component.translatable("tooltip.tkgun.golem_capsule.creative"));
+			TooltipDetails.addSlot(tooltip,
+					"tooltip.mechaniciancombat.golem_capsule.slot");
+			TooltipDetails.addSummary(tooltip,
+					"tooltip.mechaniciancombat.golem_capsule.summary");
+			if (expanded) {
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.golem_capsule.summon");
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.golem_capsule.creative");
+			} else {
+				TooltipDetails.addShiftDetailsHint(tooltip);
+			}
 		} else if (kind == Kind.FORTRESS_CAPSULE) {
-			tooltip.add(Component.translatable("tooltip.tkgun.fortress_capsule.summary"));
-			tooltip.add(Component.translatable("tooltip.tkgun.fortress_capsule.bind"));
-			tooltip.add(Component.translatable("tooltip.tkgun.fortress_capsule.summon"));
-			tooltip.add(Component.translatable("tooltip.tkgun.fortress_capsule.pickup"));
+			if (FortressCapsuleBindingData.hasCapsuleBinding(stack)) {
+				tooltip.add(Component.translatable(
+						"tooltip.mechaniciancombat.fortress_capsule.bound",
+						FortressCapsuleBindingData.capsuleCode(stack))
+						.withStyle(ChatFormatting.AQUA));
+			} else {
+				tooltip.add(Component.translatable(
+						"tooltip.mechaniciancombat.fortress_capsule.unbound")
+						.withStyle(ChatFormatting.GRAY));
+			}
+			TooltipDetails.addSlot(tooltip,
+					"tooltip.mechaniciancombat.fortress_capsule.slot");
+			TooltipDetails.addSummary(tooltip,
+					"tooltip.mechaniciancombat.fortress_capsule.summary");
+			if (expanded) {
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.fortress_capsule.summon");
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.fortress_capsule.pickup");
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.fortress_capsule.unbind");
+			} else {
+				TooltipDetails.addShiftDetailsHint(tooltip);
+			}
 		}
 	}
 
 	@Override
-	public net.minecraft.world.InteractionResult useOn(net.minecraft.world.item.context.UseOnContext context) {
+	public InteractionResult useOn(UseOnContext context) {
 		if (kind != Kind.GOLEM_CAPSULE) {
-			return net.minecraft.world.InteractionResult.PASS;
+			return InteractionResult.PASS;
 		}
-		net.minecraft.world.entity.player.Player player = context.getPlayer();
+		Player player = context.getPlayer();
 		if (player == null || !player.isCreative()
-				|| com.mechaniciancombat.TkGunServer.MOLTEN_GOLEM == null) {
-			return net.minecraft.world.InteractionResult.PASS;
+				|| TkGunServer.MOLTEN_GOLEM == null) {
+			return InteractionResult.PASS;
 		}
-		net.minecraft.world.level.Level level = context.getLevel();
-		if (level.isClientSide) {
-			return net.minecraft.world.InteractionResult.SUCCESS;
+		Level world = context.getLevel();
+		if (world.isClientSide()) {
+			return InteractionResult.SUCCESS;
 		}
 		com.mechaniciancombat.entity.MoltenGolemEntity golem =
-				com.mechaniciancombat.TkGunServer.MOLTEN_GOLEM.create(level);
+				TkGunServer.MOLTEN_GOLEM.create(world);
 		if (golem == null) {
-			return net.minecraft.world.InteractionResult.FAIL;
+			return InteractionResult.FAIL;
 		}
-		net.minecraft.core.BlockPos pos = context.getClickedPos().relative(context.getClickedFace());
-		golem.moveTo(pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D,
-				player.getYRot(), 0.0F);
+		BlockPos pos = context.getClickedPos().relative(context.getClickedFace());
+		golem.moveTo(
+				pos.getX() + 0.5D, pos.getY(),
+				pos.getZ() + 0.5D, player.getYRot(), 0.0F);
 		golem.setSummoner(player.getUUID());
-		if (!level.addFreshEntity(golem)) {
-			return net.minecraft.world.InteractionResult.FAIL;
+		if (!world.addFreshEntity(golem)) {
+			return InteractionResult.FAIL;
 		}
-		return net.minecraft.world.InteractionResult.SUCCESS;
+		return InteractionResult.SUCCESS;
 	}
 }

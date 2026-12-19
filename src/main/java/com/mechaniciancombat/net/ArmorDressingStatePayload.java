@@ -1,15 +1,16 @@
 package com.mechaniciancombat.net;
 
 import com.mechaniciancombat.TkGun;
-import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.core.BlockPos;
 
 /** Authoritative start/end notification for a workstation dressing session. */
-public record ArmorDressingStatePayload(BlockPos stationPos, int playerId,
-										boolean active) implements ModPacket {
+public record ArmorDressingStatePayload(
+		BlockPos stationPos,
+		int playerId,
+		boolean active) implements ModPacket {
 	public static final PacketType<ArmorDressingStatePayload> ID =
-			new PacketType<>(ArmorDressingStatePayload.class,
-					TkGun.id("armor_dressing_state"));
+			new PacketType<>(ArmorDressingStatePayload.class, TkGun.id("armor_dressing_state"));
 
 	public static final PacketCodec<ArmorDressingStatePayload> CODEC =
 			PacketCodec.of(
@@ -19,7 +20,8 @@ public record ArmorDressingStatePayload(BlockPos stationPos, int playerId,
 						buffer.writeBoolean(value.active());
 					},
 					buffer -> new ArmorDressingStatePayload(
-							buffer.readBlockPos(), buffer.readVarInt(),
+							buffer.readBlockPos(),
+							buffer.readVarInt(),
 							buffer.readBoolean()));
 
 	@Override

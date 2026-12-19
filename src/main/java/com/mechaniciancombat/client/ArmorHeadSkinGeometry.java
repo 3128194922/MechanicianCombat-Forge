@@ -1,5 +1,6 @@
 package com.mechaniciancombat.client;
 
+import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.core.Direction;
 import org.joml.Vector3f;
 import software.bernie.geckolib.cache.object.GeoCube;
@@ -11,6 +12,7 @@ final class ArmorHeadSkinGeometry {
 	private static final double[] HEAD_UV_SIZE = {8.0D, 8.0D};
 	private static final double SECOND_LAYER_U_OFFSET = 32.0D;
 	private static final double PIXEL = 1.0D / 16.0D;
+	private static final float DRESSING_HEAD_ARMOR_VISIBLE_SECONDS = 2.0F;
 
 	private ArmorHeadSkinGeometry() {
 	}
@@ -20,7 +22,26 @@ final class ArmorHeadSkinGeometry {
 	}
 
 	static GeoCube overlay(GeoCube source) {
-		return skinCube(source, 0.5D * PIXEL, SECOND_LAYER_U_OFFSET);
+		return skinCube(source, 0.5D * PIXEL,
+				SECOND_LAYER_U_OFFSET);
+	}
+
+	static boolean shouldHideOverlay(AbstractClientPlayer player,
+			boolean dressing, float animationSeconds) {
+		return player != null
+				&& (HelmetClientState.shouldHideHair(player)
+						|| dressing && animationSeconds
+								>= DRESSING_HEAD_ARMOR_VISIBLE_SECONDS);
+	}
+
+	static boolean shouldHideStationOverlay(
+			AbstractClientPlayer player, boolean dressing,
+			float animationSeconds) {
+		return player != null
+				&& (HelmetClientState.isClosedState(player)
+						|| HelmetClientState.shouldHideHair(player)
+						|| dressing && animationSeconds
+								>= DRESSING_HEAD_ARMOR_VISIBLE_SECONDS);
 	}
 
 	private static GeoCube skinCube(GeoCube source, double inflate,
@@ -47,8 +68,8 @@ final class ArmorHeadSkinGeometry {
 			}
 			quads[index] = GeoQuad.build(vertices,
 					uvFor(direction, uOffset),
-					uvSizeFor(direction), 64.0F, 64.0F, false,
-					direction);
+					uvSizeFor(direction),
+					64.0F, 64.0F, false, direction);
 		}
 		return new GeoCube(quads, source.pivot(), source.rotation(),
 				source.size(), source.inflate(), source.mirror());
@@ -56,18 +77,18 @@ final class ArmorHeadSkinGeometry {
 
 	private static double[] uvFor(Direction direction, double uOffset) {
 		return switch (direction) {
-			case EAST -> new double[]{uOffset, 8.0D};
-			case NORTH -> new double[]{uOffset + 8.0D, 8.0D};
-			case SOUTH -> new double[]{uOffset + 24.0D, 8.0D};
-			case WEST -> new double[]{uOffset + 16.0D, 8.0D};
-			case UP -> new double[]{uOffset + 8.0D, 0.0D};
-			case DOWN -> new double[]{uOffset + 16.0D, 8.0D};
+			case EAST -> new double[] {uOffset, 8.0D};
+			case NORTH -> new double[] {uOffset + 8.0D, 8.0D};
+			case SOUTH -> new double[] {uOffset + 24.0D, 8.0D};
+			case WEST -> new double[] {uOffset + 16.0D, 8.0D};
+			case UP -> new double[] {uOffset + 8.0D, 0.0D};
+			case DOWN -> new double[] {uOffset + 16.0D, 8.0D};
 		};
 	}
 
 	private static double[] uvSizeFor(Direction direction) {
 		return direction == Direction.DOWN
-				? new double[]{8.0D, -8.0D}
+				? new double[] {8.0D, -8.0D}
 				: HEAD_UV_SIZE;
 	}
 }

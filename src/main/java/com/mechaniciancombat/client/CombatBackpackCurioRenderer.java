@@ -36,7 +36,7 @@ public final class CombatBackpackCurioRenderer implements ICurioRenderer {
 		matrices.pushPose();
 		try {
 			applyBodyAttachment(matrices, playerModel.body);
-			CombatBackpackGeoRenderer.getAccessory().renderAttached(
+			CombatBackpackGeoRenderer.getForStack(stack).renderAttached(
 					stack, wearer, matrices, consumers, light, tickDelta);
 		} finally {
 			matrices.popPose();

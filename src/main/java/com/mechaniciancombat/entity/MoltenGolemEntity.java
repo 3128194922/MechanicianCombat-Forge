@@ -57,10 +57,14 @@ public final class MoltenGolemEntity extends IronGolem implements GeoEntity, Own
 	private static final EntityDataAccessor<Optional<UUID>> OWNER =
 			SynchedEntityData.defineId(MoltenGolemEntity.class, EntityDataSerializers.OPTIONAL_UUID);
 
-	private static final SoundEvent SWING_SOUND = com.mechaniciancombat.registry.ModRegistries.GOLEM_SWING.get();
-	private static final SoundEvent HAMMER_SOUND = com.mechaniciancombat.registry.ModRegistries.GOLEM_HAMMER.get();
-	private static final SoundEvent EXPLOSION_SOUND = com.mechaniciancombat.registry.ModRegistries.GOLEM_EXPLOSION.get();
-	private static final SoundEvent ELECTRIC_SOUND = com.mechaniciancombat.registry.ModRegistries.GOLEM_ELECTRIC.get();
+	private static final SoundEvent SWING_SOUND =
+			SoundEvent.createVariableRangeEvent(TkGun.id("golem_swing"));
+	private static final SoundEvent HAMMER_SOUND =
+			SoundEvent.createVariableRangeEvent(TkGun.id("golem_hammer"));
+	private static final SoundEvent EXPLOSION_SOUND =
+			SoundEvent.createVariableRangeEvent(TkGun.id("golem_explosion"));
+	private static final SoundEvent ELECTRIC_SOUND =
+			SoundEvent.createVariableRangeEvent(TkGun.id("golem_electric"));
 	private static final Map<Integer, LocatorSample> CLIENT_LOCATORS = new HashMap<>();
 	private static final Map<Integer, Integer> CLIENT_CONVERGE_GENERATIONS = new HashMap<>();
 
@@ -505,6 +509,19 @@ public final class MoltenGolemEntity extends IronGolem implements GeoEntity, Own
 
 	@Override
 	public UUID getOwnerUUID() { return entityData.get(OWNER).orElse(null); }
+
+	public UUID getOwnerUuid() {
+		return getOwnerUUID();
+	}
+
+	public boolean isOwner(LivingEntity entity) {
+		return entity != null && isSummonedBy(entity.getUUID());
+	}
+
+	public void clearAttackCooldowns() {
+		atk2Cooldown = 0;
+		atk3Cooldown = 0;
+	}
 
 	@Override
 	public boolean isAlliedTo(Entity entity) {

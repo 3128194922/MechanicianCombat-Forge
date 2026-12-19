@@ -6,7 +6,7 @@ import net.minecraft.client.renderer.RenderType;
 import net.minecraft.resources.ResourceLocation;
 import software.bernie.geckolib.model.GeoModel;
 
-/** 单个作者导出的第一人称道具的资源包。 */
+/** Resource bundle for one authored first-person combat prop. */
 public final class CombatPropFpaGeoModel extends GeoModel<CombatPropFpaItem> {
 	private final ResourceLocation model;
 	private final ResourceLocation texture;
@@ -15,7 +15,8 @@ public final class CombatPropFpaGeoModel extends GeoModel<CombatPropFpaItem> {
 	public CombatPropFpaGeoModel(String assetName) {
 		model = TkGun.id("geo/entity/" + assetName + ".geo.json");
 		texture = TkGun.id("textures/entity/" + assetName + ".png");
-		animation = TkGun.id("animations/entity/" + assetName + ".animation.json");
+		animation = TkGun.id(
+				"animations/entity/" + assetName + ".animation.json");
 	}
 
 	@Override
@@ -34,7 +35,8 @@ public final class CombatPropFpaGeoModel extends GeoModel<CombatPropFpaItem> {
 	}
 
 	@Override
-	public RenderType getRenderType(CombatPropFpaItem animatable, ResourceLocation currentTexture) {
+	public RenderType getRenderType(CombatPropFpaItem animatable,
+			ResourceLocation currentTexture) {
 		return RenderType.entityCutoutNoCull(currentTexture);
 	}
 }

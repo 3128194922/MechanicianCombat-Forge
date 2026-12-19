@@ -12,8 +12,8 @@ public final class OptionalMixinPlugin implements IMixinConfigPlugin {
     public void onLoad(String mixinPackage) { }
     public String getRefMapperConfig() { return null; }
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        if (mixinClassName.endsWith("CombatRollCooldownMixin")) return installed("combatroll");
         if (mixinClassName.endsWith("CombatRollInputGuardMixin")) return installed("combatroll");
-        if (mixinClassName.endsWith("CombatRollAnimationGuardMixin")) return installed("combatroll");
         if (mixinClassName.endsWith("ShoulderSurfingCrosshairMixin")) return installed("shouldersurfing");
         return true;
     }

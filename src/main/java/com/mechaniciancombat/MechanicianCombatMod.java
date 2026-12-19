@@ -1,13 +1,13 @@
 package com.mechaniciancombat;
 
-import com.mechaniciancombat.registry.ModRegistries;
 import com.mechaniciancombat.combat.WindChargeFallProtection;
 import com.mechaniciancombat.event.BackpackFireworkSelfDamageHandler;
-import com.mechaniciancombat.net.ModNetwork;
+import com.mechaniciancombat.neoforge.RegistryBridge;
+import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.eventbus.api.IEventBus;
+import net.minecraftforge.fml.DistExecutor;
 import net.minecraftforge.fml.common.Mod;
-import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 
 /** Forge entry point for the tkgun content and lifecycle. */
@@ -15,17 +15,12 @@ import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 public final class MechanicianCombatMod {
     public MechanicianCombatMod() {
         IEventBus modBus = FMLJavaModLoadingContext.get().getModEventBus();
-        ModRegistries.register(modBus);
-        ModNetwork.register();
+        RegistryBridge.install(modBus, () -> new TkGunServer().onInitialize());
+        ForgeEventBridge.install(modBus);
         MinecraftForge.EVENT_BUS.addListener(BackpackFireworkSelfDamageHandler::onLivingHurt);
         MinecraftForge.EVENT_BUS.addListener(WindChargeFallProtection::onLivingTick);
         MinecraftForge.EVENT_BUS.addListener(WindChargeFallProtection::onLivingFall);
-        MinecraftForge.EVENT_BUS.addListener(TkGunServer::onSkillFall);
-        MinecraftForge.EVENT_BUS.register(ArmorDamageReduction.class);
-        modBus.addListener(this::commonSetup);
-    }
-
-    private void commonSetup(FMLCommonSetupEvent event) {
-        event.enqueueWork(TkGunServer::initialize);
+        DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                () -> com.mechaniciancombat.client.ForgeClientBootstrap::install);
     }
 }

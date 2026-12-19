@@ -19,7 +19,6 @@ public final class MoltenGolemEntityRenderer
 		this.shadowRadius = 1.4F;
 	}
 
-
 	@Override
 	public void renderRecursively(PoseStack matrices, MoltenGolemEntity animatable,
 								  GeoBone bone, RenderType renderType,

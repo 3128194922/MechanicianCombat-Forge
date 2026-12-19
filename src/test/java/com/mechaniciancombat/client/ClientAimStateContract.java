@@ -10,8 +10,10 @@ public final class ClientAimStateContract {
         entry.dashUntil = 100;
         check(GunClientState.aimLocked(entry, 10), "actual roll must block aim");
         entry.state = TkGun.State.ROLL_TO_IDLE;
-        check(!GunClientState.aimLocked(entry, 10), "roll recovery must allow aim during dash");
+        check(GunClientState.aimLocked(entry, 10), "an active post-roll dash reward must block aim");
         entry.state = TkGun.State.IDLE;
+        check(!GunClientState.aimLocked(entry, 110), "expired post-roll dash reward must allow aim");
+        entry.dashing = false;
         check(!GunClientState.aimLocked(entry, 10), "dash after roll must not block aim");
         entry.state = TkGun.State.SLIDE;
         check(GunClientState.aimLocked(entry, 10), "slide must block aim");

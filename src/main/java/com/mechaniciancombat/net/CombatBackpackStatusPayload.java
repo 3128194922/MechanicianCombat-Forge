@@ -1,19 +1,19 @@
 package com.mechaniciancombat.net;
 
 import com.mechaniciancombat.TkGun;
+import io.netty.handler.codec.DecoderException;
 import net.minecraft.network.FriendlyByteBuf;
-
-
 
 /** Authoritative backpack phase, charge count and timed-window state. */
 public record CombatBackpackStatusPayload(int ownerEntityId, int targetEntityId,
 										  int phase, int charges,
-										  int remainingTicks,
-										  int launcherType,
+										  int remainingTicks, int launcherType,
 										  int missilePhase,
 										  int jumpEnergyPixels,
-										  boolean jumpEnergyLocked)
+										  boolean jumpEnergyLocked,
+										  int[] missileTargetIds)
 		implements ModPacket {
+	private static final int MAX_TARGET_IDS = 64;
 	public static final int PHASE_READY = 0;
 	public static final int PHASE_MARKED = 1;
 	public static final int PHASE_COOLDOWN = 2;
@@ -31,10 +31,10 @@ public record CombatBackpackStatusPayload(int ownerEntityId, int targetEntityId,
 	public static final int PHASE_BANNER_READY = 14;
 	public static final int PHASE_BANNER_ACTIVE = 15;
 	public static final int PHASE_BANNER_CD = 16;
+	public static final int PHASE_HOVERING = 17;
 	public static final int MISSILE_NONE = 0;
 	public static final int MISSILE_AIM = 1;
 	public static final int MISSILE_CD = 2;
-
 
 	public static final PacketType<CombatBackpackStatusPayload> ID =
 			new PacketType<>(CombatBackpackStatusPayload.class, TkGun.id("backpack_status"));
@@ -47,18 +47,39 @@ public record CombatBackpackStatusPayload(int ownerEntityId, int targetEntityId,
 						buf.writeByte(value.phase());
 						buf.writeByte(value.charges());
 						buf.writeVarInt(value.remainingTicks());
-						buf.writeVarInt(value.launcherType());
-						buf.writeVarInt(value.missilePhase());
-						buf.writeVarInt(value.jumpEnergyPixels());
+						buf.writeByte(value.launcherType());
+						buf.writeByte(value.missilePhase());
+						buf.writeVarInt(Math.max(0, value.jumpEnergyPixels()));
 						buf.writeBoolean(value.jumpEnergyLocked());
+						buf.writeVarInt(value.missileTargetIds().length);
+						for (int targetId : value.missileTargetIds()) {
+							buf.writeVarInt(targetId);
+						}
 					},
-					buf -> new CombatBackpackStatusPayload(
-							buf.readVarInt(), buf.readVarInt(), buf.readUnsignedByte(),
-							buf.readUnsignedByte(), buf.readVarInt(),
-							buf.readableBytes() > 0 ? buf.readVarInt() : 0,
-							buf.readableBytes() > 0 ? buf.readVarInt() : 0,
-							buf.readableBytes() > 0 ? buf.readVarInt() : 0,
-							buf.readableBytes() > 0 && buf.readBoolean()));
+					buf -> {
+						int ownerId = buf.readVarInt();
+						int targetId = buf.readVarInt();
+						int phase = buf.readUnsignedByte();
+						int charges = buf.readUnsignedByte();
+						int remainingTicks = buf.readVarInt();
+						int launcherType = buf.readUnsignedByte();
+						int missilePhase = buf.readUnsignedByte();
+						int jumpEnergyPixels = buf.readVarInt();
+						boolean jumpEnergyLocked = buf.readBoolean();
+						int count = buf.readVarInt();
+						if (count < 0 || count > MAX_TARGET_IDS) {
+							throw new DecoderException(
+									"Invalid backpack target count: " + count);
+						}
+						int[] missileTargetIds = new int[count];
+						for (int index = 0; index < count; index++) {
+							missileTargetIds[index] = buf.readVarInt();
+						}
+						return new CombatBackpackStatusPayload(ownerId, targetId,
+								phase, charges, remainingTicks, launcherType,
+								missilePhase, jumpEnergyPixels,
+								jumpEnergyLocked, missileTargetIds);
+					});
 
 	@Override
 	public PacketType<? extends ModPacket> getId() {

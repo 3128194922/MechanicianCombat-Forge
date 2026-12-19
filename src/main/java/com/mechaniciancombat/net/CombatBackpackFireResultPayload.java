@@ -3,8 +3,6 @@ package com.mechaniciancombat.net;
 import com.mechaniciancombat.TkGun;
 import net.minecraft.network.FriendlyByteBuf;
 
-
-
 /** Server acknowledgement used to release the client fire-request latch. */
 public record CombatBackpackFireResultPayload() implements ModPacket {
 	public static final PacketType<CombatBackpackFireResultPayload> ID =

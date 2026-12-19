@@ -1,11 +1,11 @@
 package com.mechaniciancombat.client.rig;
 
 import com.mechaniciancombat.TkGun;
-import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexConsumer;
-import net.minecraft.client.renderer.LightTexture;
-import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.RenderType;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import net.minecraft.client.renderer.MultiBufferSource;
+import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.resources.ResourceLocation;
 import software.bernie.geckolib.cache.object.GeoBone;
 import software.bernie.geckolib.cache.object.GeoCube;
@@ -14,8 +14,9 @@ import software.bernie.geckolib.cache.object.GeoVertex;
 import software.bernie.geckolib.renderer.GeoRenderer;
 import software.bernie.geckolib.renderer.layer.GeoRenderLayer;
 
-/** 雷锤第三人称全亮特效面。 */
-public final class ThunderHammerEffectLayer extends GeoRenderLayer<BowgunRig> {
+/** Third-person full-bright Thunder Hammer effect atlas renderer. */
+public final class ThunderHammerEffectLayer
+		extends GeoRenderLayer<BowgunRig> {
 	public static final ResourceLocation TEXTURE =
 			TkGun.id("textures/entity/thunder_hammer_effect.png");
 	private static final float ATLAS_U = 48.0F / 144.0F;
@@ -26,20 +27,20 @@ public final class ThunderHammerEffectLayer extends GeoRenderLayer<BowgunRig> {
 	}
 
 	@Override
-	public void renderForBone(PoseStack poseStack, BowgunRig animatable, GeoBone bone,
-							  RenderType type, MultiBufferSource bufferSource,
-							  VertexConsumer buffer, float partialTick, int packedLight,
-							  int packedOverlay) {
-		if (!ThunderHammerEffect.isEffectBone(bone.getName()) || bone.getCubes().isEmpty()
-				|| !visible(bone) || !(renderer instanceof BowgunRigRenderer rig)) {
+	public void renderForBone(PoseStack poseStack, BowgunRig animatable,
+			GeoBone bone, RenderType type,
+			MultiBufferSource bufferSource, VertexConsumer buffer,
+			float partialTick, int packedLight, int packedOverlay) {
+		if (!ThunderHammerEffect.isEffectBone(bone.getName())
+				|| bone.getCubes().isEmpty() || !visible(bone)) {
 			return;
 		}
 		VertexConsumer effect = bufferSource.getBuffer(
-				RenderType.entityTranslucentEmissive(TEXTURE));
+				RenderType.entityTranslucentEmissive(TEXTURE, false));
 		for (GeoCube cube : bone.getCubes()) {
 			poseStack.pushPose();
-			BowgunCloseCombatEffectLayer.renderUnshadedCube(poseStack,
-					rescaleUv(cube), effect, packedOverlay);
+			BowgunCloseCombatEffectLayer.renderUnshadedCube(
+					poseStack, rescaleUv(cube), effect, OverlayTexture.NO_OVERLAY);
 			poseStack.popPose();
 		}
 	}
@@ -65,9 +66,10 @@ public final class ThunderHammerEffectLayer extends GeoRenderLayer<BowgunRig> {
 						vertices[vertex].texU() * ATLAS_U,
 						vertices[vertex].texV() * ATLAS_V);
 			}
-			scaled[index] = new GeoQuad(updated, quad.normal(), quad.direction());
+			scaled[index] = new GeoQuad(updated, quad.normal(),
+					quad.direction());
 		}
-		return new GeoCube(scaled, cube.pivot(), cube.rotation(), cube.size(),
-				cube.inflate(), cube.mirror());
+		return new GeoCube(scaled, cube.pivot(), cube.rotation(),
+				cube.size(), cube.inflate(), cube.mirror());
 	}
 }

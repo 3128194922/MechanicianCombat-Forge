@@ -23,10 +23,11 @@ public final class HunterSpearReturnEntity extends ThrownTrident {
                                    LivingEntity owner, ItemStack stack) {
         super(type, level);
         setOwner(owner);
-        ((TridentEntityAccessor) (Object) this).tkgun$setTridentItem(stack.copyWithCount(1));
-        entityData.set(TridentEntityAccessor.tkgun$getLoyaltyData(), (byte) 3);
-        entityData.set(TridentEntityAccessor.tkgun$getEnchantedData(), false);
-        ((TridentEntityAccessor) (Object) this).tkgun$setDealtDamage(true);
+        ((TridentEntityAccessor) (Object) this)
+                .mechaniciancombat$setTridentItem(stack.copyWithCount(1));
+        entityData.set(TridentEntityAccessor.mechaniciancombat$getLoyaltyData(), (byte) 3);
+        entityData.set(TridentEntityAccessor.mechaniciancombat$getEnchantedData(), false);
+        ((TridentEntityAccessor) (Object) this).mechaniciancombat$setDealtDamage(true);
     }
 
     @Override

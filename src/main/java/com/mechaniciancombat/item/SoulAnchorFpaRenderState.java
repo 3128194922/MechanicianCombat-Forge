@@ -1,6 +1,6 @@
 package com.mechaniciancombat.item;
 
-/** 第一人称灵魂锚模型当前渲染模式。 */
+/** Client render mode consumed by the hidden first-person anchor animatable. */
 public final class SoulAnchorFpaRenderState {
 	public enum Mode {
 		NONE,

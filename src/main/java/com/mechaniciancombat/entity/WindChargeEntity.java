@@ -68,7 +68,7 @@ public final class WindChargeEntity extends ThrowableItemProjectile {
 
     private void burst(Vec3 center) {
         WindChargeBlockInteractions.apply(level(), center, this);
-        AABB bounds = new AABB(center, center).inflate(BLAST_RADIUS);
+		AABB bounds = new AABB(center, center).inflate(BLAST_RADIUS);
         for (Entity target : level().getEntities(this, bounds,
                 candidate -> candidate.isAlive() && (candidate.isPushable() || candidate instanceof Projectile))) {
             Vec3 delta = target.position().subtract(center);

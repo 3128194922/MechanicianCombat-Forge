@@ -27,7 +27,7 @@ public abstract class MechanicianBrewingStandMixin {
 			return;
 		}
 		BrewingStandBlockEntityAccessor access = (BrewingStandBlockEntityAccessor) (Object) blockEntity;
-		NonNullList<ItemStack> inventory = access.tkgun$items();
+		NonNullList<ItemStack> inventory = access.mechaniciancombat$getInventory();
 		ItemStack template = MechanicianBrewingRecipes.find(inventory.get(3), inventory.get(0));
 		if (template.isEmpty()) {
 			return;
@@ -35,28 +35,28 @@ public abstract class MechanicianBrewingStandMixin {
 		ItemStack output = inventory.get(2);
 		if (!output.isEmpty() && (!ItemStack.isSameItemSameTags(output, template)
 				|| output.getCount() + template.getCount() > output.getMaxStackSize())) {
-			access.tkgun$setBrewTime(0);
+			access.mechaniciancombat$setBrewTime(0);
 			ci.cancel();
 			return;
 		}
 		ItemStack fuelStack = inventory.get(4);
-		if (access.tkgun$fuel() <= 0 && fuelStack.is(Items.BLAZE_POWDER)) {
-			access.tkgun$setFuel(20);
+		if (access.mechaniciancombat$getFuel() <= 0 && fuelStack.is(Items.BLAZE_POWDER)) {
+			access.mechaniciancombat$setFuel(20);
 			fuelStack.shrink(1);
 		}
-		if (access.tkgun$fuel() <= 0) {
+		if (access.mechaniciancombat$getFuel() <= 0) {
 			updateBottleState(level, pos, state, inventory);
 			blockEntity.setChanged();
 			ci.cancel();
 			return;
 		}
-		if (access.tkgun$brewTime() <= 0) {
-			access.tkgun$setBrewTime(CUSTOM_BREW_TICKS);
-			access.tkgun$setFuel(access.tkgun$fuel() - 1);
+		if (access.mechaniciancombat$getBrewTime() <= 0) {
+			access.mechaniciancombat$setBrewTime(CUSTOM_BREW_TICKS);
+			access.mechaniciancombat$setFuel(access.mechaniciancombat$getFuel() - 1);
 		} else {
-			access.tkgun$setBrewTime(access.tkgun$brewTime() - 1);
+			access.mechaniciancombat$setBrewTime(access.mechaniciancombat$getBrewTime() - 1);
 		}
-		if (access.tkgun$brewTime() <= 0) {
+		if (access.mechaniciancombat$getBrewTime() <= 0) {
 			craft(level, pos, inventory, template);
 		}
 		updateBottleState(level, pos, state, inventory);
@@ -68,7 +68,7 @@ public abstract class MechanicianBrewingStandMixin {
 	@Inject(method = "canPlaceItem", at = @At("HEAD"), cancellable = true)
 	private void tkgun$allowCustomInputs(int slot, ItemStack stack, CallbackInfoReturnable<Boolean> cir) {
 		BrewingStandBlockEntityAccessor access = (BrewingStandBlockEntityAccessor) (Object) this;
-		NonNullList<ItemStack> inventory = access.tkgun$items();
+		NonNullList<ItemStack> inventory = access.mechaniciancombat$getInventory();
 		if (slot == 3 && MechanicianBrewingRecipes.acceptsInput(stack)) {
 			cir.setReturnValue(true);
 		} else if (slot == 0 && MechanicianBrewingRecipes.acceptsReagent(inventory.get(3), stack)) {

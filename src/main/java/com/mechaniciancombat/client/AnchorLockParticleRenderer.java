@@ -38,6 +38,11 @@ public final class AnchorLockParticleRenderer {
 	private AnchorLockParticleRenderer() {
 	}
 
+	public static void register() {
+		net.minecraftforge.common.MinecraftForge.EVENT_BUS.addListener(
+				AnchorLockParticleRenderer::onRenderLevelStage);
+	}
+
 	private static RenderType createLayer(ResourceLocation texture) {
 		return RenderType.entityCutoutNoCull(texture);
 	}

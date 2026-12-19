@@ -19,7 +19,7 @@ import net.minecraft.network.chat.Component;
  * <p>约定：调用点统一走 {@link #say}（空串直接跳过）；每个常量上面那行注释是**被清掉的原文**，
  * 方便以后对照；`%d` 是运行期要填的数（闪避冷却秒数）。
  *
- * <p>⚠️ 原来客户端那条"§e[tkgun] 专注没生效 …"（服务端旧 jar 诊断）已经**整段删掉**，
+ * <p>⚠️ 原来客户端那条"§e[mechaniciancombat] 专注没生效 …"（服务端旧 jar 诊断）已经**整段删掉**，
  * 不在这里留占位 —— 用户 2026-10-17 点名要清掉它。
  */
 public final class TkGunTexts {
@@ -65,14 +65,13 @@ public final class TkGunTexts {
 		player.displayClientMessage(Component.literal(text), actionBar);
 	}
 
-	/** 专注提示：起身键和翻滚键使用玩家当前的自定义绑定。 */
+	/** 专注提示：起身键与下蹲共用潜行键，着甲翻滚键与疾跑键合并。 */
 	public static Component focusEnterText() {
 		return Component.literal(FOCUS_ENTER)
 				.append(Component.keybind("key.sneak"))
-				.append(Component.literal("/技能键起身    "))
-				.append(Component.keybind(CombatRollHook.isInstalled()
-						? "keybinds.combatroll.roll" : "key.tkgun.roll"))
-				.append(Component.literal("/闪避键翻滚"));
+				.append(Component.literal("起身    "))
+				.append(Component.keybind("key.sprint"))
+				.append(Component.literal("闪避翻滚"));
 	}
 
 	/** 瞄准提示：右键使用原版 use 键的当前绑定。 */

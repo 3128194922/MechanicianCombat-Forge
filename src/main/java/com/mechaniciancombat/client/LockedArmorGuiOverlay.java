@@ -1,22 +1,22 @@
 package com.mechaniciancombat.client;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mechaniciancombat.TkGun;
 import com.mechaniciancombat.item.MechanicianUndersuitItem;
 import com.mechaniciancombat.mixin.CreativeInventoryScreenAccessor;
-import com.mojang.blaze3d.systems.RenderSystem;
+import com.mechaniciancombat.mixin.HandledScreenCoordinateAccessor;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.CreativeModeTab;
+import net.minecraft.resources.ResourceLocation;
 
 import java.util.Map;
 import java.util.WeakHashMap;
 
-/** Faded locked-armor replacement for the survival and creative inventories. */
+/** Faded locked-armor replacements for the survival and creative inventories. */
 public final class LockedArmorGuiOverlay {
 	private static final ResourceLocation SURVIVAL =
 			TkGun.id("textures/gui/locked_armor_inventory.png");
@@ -24,43 +24,80 @@ public final class LockedArmorGuiOverlay {
 			TkGun.id("textures/gui/locked_armor_creative_inventory.png");
 	private static final long FADE_NANOS = 180_000_000L;
 	private static final Map<Object, Long> OPENED = new WeakHashMap<>();
+	private static final Map<Object, Long> CLOSING = new WeakHashMap<>();
+	private static final Map<Object, Boolean> ALLOW_CLOSE = new WeakHashMap<>();
+	private static final Map<Object, Boolean> CLOSE_SCHEDULED =
+			new WeakHashMap<>();
 
-	public static void render(GuiGraphics graphics,
-			AbstractContainerScreen<?> screen, int left, int top) {
-		if (!shouldDraw(screen)) {
+	public static void render(GuiGraphics context, Object screen) {
+		Minecraft client = Minecraft.getInstance();
+		if (!shouldDraw(client, screen)) {
 			OPENED.remove(screen);
+			CLOSING.remove(screen);
 			return;
 		}
 		long now = System.nanoTime();
 		long openedAt = OPENED.computeIfAbsent(screen, ignored -> now);
-		float alpha = (float) Math.min(1.0D,
+		long closeAt = CLOSING.getOrDefault(screen, Long.MAX_VALUE);
+		if (closeAt <= now) {
+			if (CLOSE_SCHEDULED.put(screen, Boolean.TRUE) == null) {
+				OPENED.remove(screen);
+				CLOSING.remove(screen);
+				ALLOW_CLOSE.put(screen, Boolean.TRUE);
+				client.execute(() -> ((Screen) screen).onClose());
+			}
+			return;
+		}
+		double fadeIn = Math.min(1.0D,
 				(now - openedAt) / (double) FADE_NANOS);
+		double fadeOut = closeAt == Long.MAX_VALUE ? 1.0D
+				: Math.max(0.0D,
+						(closeAt - now) / (double) FADE_NANOS);
+		float alpha = (float) Math.min(fadeIn, fadeOut);
 		boolean creative = screen instanceof CreativeModeInventoryScreen;
+		HandledScreenCoordinateAccessor coordinates =
+				(HandledScreenCoordinateAccessor) screen;
+		int x = coordinates.mechaniciancombat$getGuiX();
+		int y = coordinates.mechaniciancombat$getGuiY();
 		int width = creative ? 195 : 176;
 		int height = creative ? 136 : 166;
 		RenderSystem.enableBlend();
 		RenderSystem.defaultBlendFunc();
 		RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, alpha);
-		graphics.blit(creative ? CREATIVE : SURVIVAL, left, top, 0,
-				0, width, height, 256, 256);
+		context.blit(creative ? CREATIVE : SURVIVAL,
+				x, y, 0.0F, 0.0F, width, height, 256, 256);
 		RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
 		RenderSystem.disableBlend();
 	}
 
-	private static boolean shouldDraw(Screen screen) {
+	public static boolean shouldDelayClose(Screen screen) {
+		if (ALLOW_CLOSE.remove(screen) != null) {
+			return false;
+		}
 		Minecraft client = Minecraft.getInstance();
+		if (!shouldDraw(client, screen)) {
+			return false;
+		}
+		CLOSING.computeIfAbsent(screen,
+				ignored -> System.nanoTime() + FADE_NANOS);
+		CLOSE_SCHEDULED.remove(screen);
+		return true;
+	}
+
+	private static boolean shouldDraw(Minecraft client,
+			Object screen) {
 		if (client.player == null
-				|| !MechanicianUndersuitItem.isLockedOuterSet(client.player)) {
+				|| !MechanicianUndersuitItem.isLockedOuterSet(
+						client.player)) {
 			return false;
 		}
 		if (screen instanceof InventoryScreen) {
 			return true;
 		}
-		if (screen instanceof CreativeModeInventoryScreen) {
-			CreativeModeTab tab = CreativeInventoryScreenAccessor.tkgun$selectedTab();
-			return tab != null && tab.getType() == CreativeModeTab.Type.INVENTORY;
-		}
-		return false;
+		return screen instanceof CreativeModeInventoryScreen
+				&& CreativeInventoryScreenAccessor
+						.mechaniciancombat$getSelectedTab().getType()
+						== CreativeModeTab.Type.INVENTORY;
 	}
 
 	private LockedArmorGuiOverlay() {

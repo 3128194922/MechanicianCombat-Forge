@@ -15,16 +15,16 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(AbstractContainerScreen.class)
 public abstract class GunTooltipScreenMixin {
 	@Shadow
-	protected Slot hoveredSlot;
+	protected Slot hoveredSlot; // focusedSlot
 
-	@Inject(method = "render(Lnet/minecraft/client/gui/GuiGraphics;IIF)V", at = @At("HEAD"))
-	private void tkgun$markGunTooltip(GuiGraphics context, int mouseX, int mouseY, float partialTick, CallbackInfo ci) {
+	@Inject(method = "renderTooltip(Lnet/minecraft/client/gui/GuiGraphics;II)V", at = @At("HEAD"))
+	private void mechaniciancombat$markGunTooltip(GuiGraphics context, int mouseX, int mouseY, CallbackInfo ci) {
 		GunTooltipState.set(hoveredSlot != null && hoveredSlot.hasItem()
 				&& TkGun.isGun(hoveredSlot.getItem()));
 	}
 
-	@Inject(method = "render(Lnet/minecraft/client/gui/GuiGraphics;IIF)V", at = @At("RETURN"))
-	private void tkgun$clearGunTooltip(GuiGraphics context, int mouseX, int mouseY, float partialTick, CallbackInfo ci) {
+	@Inject(method = "renderTooltip(Lnet/minecraft/client/gui/GuiGraphics;II)V", at = @At("RETURN"))
+	private void mechaniciancombat$clearGunTooltip(GuiGraphics context, int mouseX, int mouseY, CallbackInfo ci) {
 		GunTooltipState.set(false);
 	}
 }

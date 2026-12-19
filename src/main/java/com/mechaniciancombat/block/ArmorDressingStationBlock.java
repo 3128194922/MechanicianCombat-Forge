@@ -133,6 +133,11 @@ public final class ArmorDressingStationBlock extends SmithingTableBlock
 		return InteractionResult.CONSUME;
 	}
 
+	public static void interactExtended(ServerPlayer player, BlockPos pos,
+			int page) {
+		interact(player, player.serverLevel(), pos, page);
+	}
+
 	@Override
 	public void onRemove(BlockState state, Level level, BlockPos pos,
 			BlockState newState, boolean moved) {
@@ -169,13 +174,12 @@ public final class ArmorDressingStationBlock extends SmithingTableBlock
 		BlockPos screenPos = pos.immutable();
 		net.minecraftforge.network.NetworkHooks.openScreen(player,
 				new SimpleMenuProvider(
-						(containerId, inventory, menuPlayer) -> page == 1
-								? new com.mechaniciancombat.screen.BackpackModificationTableScreenHandler(
-										containerId, inventory, screenPos)
-								: new com.mechaniciancombat.screen.ArmorModificationTableScreenHandler(
+						(containerId, inventory, menuPlayer) ->
+								new com.mechaniciancombat.screen
+										.EquipmentModificationScreenHandler(
 										containerId, inventory, screenPos),
 						Component.translatable(
-								"block.tkgun.armor_dressing_station")),
+								"screen.mechaniciancombat.equipment_tree")),
 				buffer -> buffer.writeBlockPos(screenPos));
 	}
 

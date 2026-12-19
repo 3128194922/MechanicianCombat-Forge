@@ -4,27 +4,28 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.mechaniciancombat.TkGun;
 import com.mechaniciancombat.item.ArmorPartItem;
 import com.mechaniciancombat.item.ArmorUpgradeData;
 import com.mechaniciancombat.item.MechanicianArmorPiece;
-import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexConsumer;
-import com.mojang.math.Axis;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.geom.ModelPart;
-import net.minecraft.client.renderer.LightTexture;
-import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.util.Mth;
-import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.client.renderer.RenderType;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.model.HumanoidModel;
+import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.Mth;
+import com.mojang.math.Axis;
+import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
+import org.joml.Vector4f;
 import software.bernie.geckolib.cache.texture.AnimatableTexture;
 
 import java.io.InputStream;
@@ -48,9 +49,6 @@ import java.util.Set;
  * conversion is {@code minecraftY = 24 - blockbenchY}. Negative-X limb groups
  * are the player's right arm/leg in vanilla, regardless of their Chinese
  * Blockbench label.</p>
- *
- * <p>模块骨骼（C1/C2/C3/T1）只在其模块已安装时绘制；C3 的灵魂锁链使用
- * 自发光 + 动画贴图。</p>
  */
 public final class MechanicianArmorGeometry {
 	public enum Part {
@@ -58,11 +56,34 @@ public final class MechanicianArmorGeometry {
 	}
 
 	public enum Feature {
-		C1, C2, C3, T1
+		C1, C2, C3, T1, F1
 	}
 
 	private static final Map<MechanicianArmorPiece, Geometry> CACHE =
 			new EnumMap<>(MechanicianArmorPiece.class);
+	private static final ResourceLocation SHOULDER_SHIELD_MODEL =
+			new ResourceLocation("tkgun",
+					"armor_models/chestplate_shoulder_shield.bbmodel");
+	private static final ResourceLocation SHOULDER_SHIELD_TEXTURE =
+			new ResourceLocation("tkgun",
+					"textures/entity/mechanician_chestplate_shoulder_shield.png");
+	private static final ResourceLocation BOOTS_THRUSTER_MODEL =
+			new ResourceLocation("tkgun",
+					"armor_models/boots_thruster.bbmodel");
+	private static final ResourceLocation BOOTS_THRUSTER_TEXTURE =
+			new ResourceLocation("tkgun",
+					"textures/entity/mechanician_boots_thruster.png");
+	private static final ResourceLocation BOOTS_THRUSTER_EFFECT_TEXTURE =
+			new ResourceLocation("tkgun",
+					"textures/entity/mechanician_boots_thruster_effect.png");
+	/** blaze.png in F1推进鞋.bbmodel is 16x48 (3 frames of 16x16) played at 8 FPS (125 ms/frame). */
+	private static final int BOOTS_EFFECT_FRAME_COUNT = 3;
+	private static final int BOOTS_EFFECT_FRAME_HEIGHT = 16;
+	private static final long BOOTS_EFFECT_FRAME_MS = 125L;
+	private static Geometry shoulderShieldGeometry;
+	private static Geometry bootsThrusterGeometry;
+	// The bbmodel's metadata still says 16x16, but its face UVs and the authored
+	// downsuit.png image both use a 64x64 atlas.
 	private static final int TEXTURE_WIDTH = 64;
 	private static final int TEXTURE_HEIGHT = 64;
 	private static final float PIXEL = 1.0F / 16.0F;
@@ -72,21 +93,22 @@ public final class MechanicianArmorGeometry {
 
 	public static void clearCache() {
 		CACHE.clear();
+		shoulderShieldGeometry = null;
+		bootsThrusterGeometry = null;
 	}
 
 	public static void renderAll(MechanicianArmorPiece piece, PoseStack matrices,
 								 MultiBufferSource consumers,
 								 HumanoidModel<?> baseModel, int light,
 								 LivingEntity entity, float limbAngle,
-								 float limbDistance, float headYaw) {
+								 float limbDistance, float yHeadRot) {
 		Geometry geometry = get(piece);
 		for (Part part : Part.values()) {
-			// 底衣只替换头部以下的作者几何；头部继续使用原版皮肤和头盔层。
-			if (piece == MechanicianArmorPiece.UNDERSUIT && part == Part.HEAD) {
+			if (part == Part.HEAD && piece == MechanicianArmorPiece.UNDERSUIT) {
 				continue;
 			}
 			renderPart(geometry, part, matrices, consumers, baseModel, light,
-					entity, limbAngle, limbDistance, headYaw,
+					entity, limbAngle, limbDistance, yHeadRot,
 					EnumSet.allOf(Feature.class), null);
 		}
 	}
@@ -95,72 +117,223 @@ public final class MechanicianArmorGeometry {
 							  MultiBufferSource consumers,
 							  HumanoidModel<?> baseModel, int light,
 							  LivingEntity entity, float limbAngle,
-							  float limbDistance, float headYaw,
+							  float limbDistance, float yHeadRot,
 							  Part... parts) {
-		render(piece, matrices, consumers, baseModel, light, entity, limbAngle,
-				limbDistance, headYaw, EnumSet.noneOf(Feature.class), parts);
+		render(piece, matrices, consumers, baseModel, light, entity,
+				limbAngle, limbDistance, yHeadRot,
+				EnumSet.noneOf(Feature.class), parts);
 	}
 
-	/** 按已装备护甲上的模块决定哪些骨骼可见。 */
+	public static void renderHelmet(PoseStack matrices,
+									MultiBufferSource consumers,
+									HumanoidModel<?> baseModel, int light,
+									LivingEntity entity, float limbAngle,
+									float limbDistance, float yHeadRot,
+									String animation, float seconds) {
+		Geometry geometry = get(MechanicianArmorPiece.HELMET);
+		renderPart(geometry, Part.HEAD, matrices, consumers, baseModel, light,
+				entity, limbAngle, limbDistance, yHeadRot,
+				EnumSet.noneOf(Feature.class),
+				new AnimationPose(animation, seconds));
+	}
+
+	/**
+	 * Renders equipped armor sub-parts (C1 totem, C2 shoulder shield, C3 soul
+	 * chain, T1 soul anchor, F1 boot thruster) onto the corresponding bone of
+	 * the Armor Dressing Station's standing player figure.
+	 */
+	public static void renderStationPart(
+			Player player,
+			String stationBoneName,
+			PoseStack matrices,
+			MultiBufferSource consumers,
+			int light) {
+		if (player == null || stationBoneName == null) {
+			return;
+		}
+		boolean hasC1 = ArmorUpgradeData.hasSuitPart(
+				player, ArmorPartItem.Kind.C1);
+		boolean hasC2 = ArmorUpgradeData.hasSuitPart(
+				player, ArmorPartItem.Kind.C2);
+		boolean hasC3 = ArmorUpgradeData.hasSuitPart(
+				player, ArmorPartItem.Kind.C3);
+		boolean hasT1 = ArmorUpgradeData.hasSuitPart(
+				player, ArmorPartItem.Kind.T1);
+		boolean hasF1 = ArmorUpgradeData.hasSuitPart(
+				player, ArmorPartItem.Kind.F1);
+		if (player == Minecraft.getInstance().player) {
+			hasC1 = hasC1 || ArmorAbilityClientState.totemInstalled();
+			hasC2 = hasC2 || ArmorAbilityClientState.shieldInstalled();
+			hasC3 = hasC3 || ArmorAbilityClientState.soulChainInstalled();
+		}
+
+		Geometry geometry = null;
+		Part part = null;
+		boolean featureOnly = true;
+		Set<Feature> installed = EnumSet.noneOf(Feature.class);
+		if (hasC1) installed.add(Feature.C1);
+		if (hasC2) installed.add(Feature.C2);
+		if (hasC3) installed.add(Feature.C3);
+		if (hasT1) installed.add(Feature.T1);
+		if (hasF1) installed.add(Feature.F1);
+
+		switch (stationBoneName) {
+			case "chest" -> {
+				if (!hasC1 && !hasT1) {
+					return;
+				}
+				geometry = get(MechanicianArmorPiece.CHESTPLATE);
+				part = Part.BODY;
+				featureOnly = true;
+			}
+			case "arm_left" -> {
+				if (!hasC2) {
+					return;
+				}
+				geometry = getShoulderShield();
+				part = Part.RIGHT_ARM;
+				featureOnly = false;
+			}
+			case "arm_right" -> {
+				if (!hasC3) {
+					return;
+				}
+				geometry = get(MechanicianArmorPiece.CHESTPLATE);
+				part = Part.LEFT_ARM;
+				featureOnly = true;
+			}
+			case "leg_left" -> {
+				if (!hasF1) {
+					return;
+				}
+				geometry = getBootsThruster();
+				part = Part.RIGHT_LEG;
+				featureOnly = false;
+			}
+			case "leg_right" -> {
+				if (!hasF1) {
+					return;
+				}
+				geometry = getBootsThruster();
+				part = Part.LEFT_LEG;
+				featureOnly = false;
+			}
+			default -> {
+				return;
+			}
+		}
+
+		List<Cube> cubes = geometry.cubes.get(part);
+		if (cubes == null || cubes.isEmpty()) {
+			return;
+		}
+		matrices.pushPose();
+		try {
+			// Map MechanicianArmorGeometry Y-down coordinates (y=0 shoulders, y=24 feet)
+			// directly into ArmorDressingStation Y-up space (y=26 shoulders, y=2 feet).
+			matrices.translate(0.0F, 26.0F * PIXEL, 0.0F);
+			matrices.scale(1.0F, -1.0F, 1.0F);
+			for (Cube cube : cubes) {
+				if (featureOnly) {
+					if (cube.feature == null || !installed.contains(cube.feature)) {
+						continue;
+					}
+				} else if (cube.feature != null && !installed.contains(cube.feature)) {
+					continue;
+				}
+				if (cube.effectCube && !isBootThrusterEffectVisible(player)) {
+					continue;
+				}
+				renderCube(matrices, consumers, geometry, cube, light,
+						player, 0.0F, 0.0F, 0.0F,
+						0.0F, 0.0F, 0.0F, null, null);
+			}
+		} finally {
+			matrices.popPose();
+		}
+	}
+
 	public static void render(MechanicianArmorPiece piece, ItemStack stack,
-							  PoseStack matrices, MultiBufferSource consumers,
+							  PoseStack matrices,
+							  MultiBufferSource consumers,
 							  HumanoidModel<?> baseModel, int light,
 							  LivingEntity entity, float limbAngle,
-							  float limbDistance, float headYaw,
+							  float limbDistance, float yHeadRot,
 							  Part... parts) {
 		Set<Feature> installed = EnumSet.noneOf(Feature.class);
 		for (Feature feature : Feature.values()) {
-			ArmorPartItem.Kind kind = ArmorPartItem.Kind.valueOf(feature.name());
-			ItemStack ownerStack = feature == Feature.T1 && entity instanceof Player player
-					? player.getItemBySlot(EquipmentSlot.LEGS) : stack;
-			boolean hasPart = ArmorUpgradeData.hasPart(ownerStack, kind);
-			if (!hasPart && entity == Minecraft.getInstance().player) {
-				// 本地玩家优先读取服务端同步的权威状态；物品 NBT 可能比状态包晚到一帧。
+			ArmorPartItem.Kind kind =
+					ArmorPartItem.Kind.valueOf(feature.name());
+			ItemStack ownerStack;
+			if (feature == Feature.T1 && entity instanceof Player player) {
+				ownerStack = player.getItemBySlot(EquipmentSlot.LEGS);
+			} else if (feature == Feature.F1 && entity instanceof Player player) {
+				ownerStack = player.getItemBySlot(EquipmentSlot.FEET);
+			} else {
+				ownerStack = stack;
+			}
+			boolean hasPart = entity instanceof Player player
+					? ArmorUpgradeData.hasSuitPart(player, kind)
+					: ArmorUpgradeData.hasPart(ownerStack, kind);
+			if (entity == Minecraft.getInstance().player) {
 				hasPart = switch (feature) {
 					case C1 -> ArmorAbilityClientState.totemInstalled();
 					case C2 -> ArmorAbilityClientState.shieldInstalled();
 					case C3 -> ArmorAbilityClientState.soulChainInstalled();
-					case T1 -> ArmorUpgradeData.hasPart(ownerStack, kind);
+					case T1, F1 -> entity instanceof Player player
+							? ArmorUpgradeData.hasSuitPart(player, kind)
+							: ArmorUpgradeData.hasPart(ownerStack, kind);
 				};
 			}
 			if (hasPart) {
 				installed.add(feature);
 			}
 		}
-		render(piece, matrices, consumers, baseModel, light, entity, limbAngle,
-				limbDistance, headYaw, installed, parts);
-	}
-
-	public static void renderHelmet(PoseStack matrices, MultiBufferSource consumers,
-									HumanoidModel<?> baseModel, int light,
-									LivingEntity entity, float limbAngle,
-									float limbDistance, float headYaw,
-									String animation, float seconds) {
-		Geometry geometry = get(MechanicianArmorPiece.HELMET);
-		renderPart(geometry, Part.HEAD, matrices, consumers, baseModel, light,
-				entity, limbAngle, limbDistance, headYaw,
-				EnumSet.noneOf(Feature.class), new AnimationPose(animation, seconds));
+		render(piece, matrices, consumers, baseModel, light, entity,
+				limbAngle, limbDistance, yHeadRot, installed, parts);
 	}
 
 	private static void render(MechanicianArmorPiece piece, PoseStack matrices,
 							   MultiBufferSource consumers,
 							   HumanoidModel<?> baseModel, int light,
 							   LivingEntity entity, float limbAngle,
-							   float limbDistance, float headYaw,
+							   float limbDistance, float yHeadRot,
 							   Set<Feature> installed, Part... parts) {
-		Geometry geometry = get(piece);
+		Geometry baseGeometry = get(piece);
+		boolean replaceLeftArmWithShield =
+				piece == MechanicianArmorPiece.CHESTPLATE
+						&& installed.contains(Feature.C2);
+		boolean replaceBootsWithThruster =
+				piece == MechanicianArmorPiece.BOOTS
+						&& installed.contains(Feature.F1);
 		for (Part part : parts) {
-			renderPart(geometry, part, matrices, consumers, baseModel, light,
-					entity, limbAngle, limbDistance, headYaw, installed, null);
+			// In Blockbench coordinates the negative-X "左臂" group maps to
+			// vanilla Part.RIGHT_ARM. Equipping the shoulder shield (C2) swaps
+			// that entire arm group to chestplate_shoulder_shield.bbmodel.
+			// Equipping the F1 boot thruster replaces both boot legs with
+			// boots_thruster.bbmodel (F1推进鞋.bbmodel).
+			Geometry targetGeometry;
+			if (replaceLeftArmWithShield && part == Part.RIGHT_ARM) {
+				targetGeometry = getShoulderShield();
+			} else if (replaceBootsWithThruster
+					&& (part == Part.RIGHT_LEG || part == Part.LEFT_LEG)) {
+				targetGeometry = getBootsThruster();
+			} else {
+				targetGeometry = baseGeometry;
+			}
+			renderPart(targetGeometry, part, matrices, consumers, baseModel, light,
+					entity, limbAngle, limbDistance, yHeadRot, installed, null);
 		}
 	}
 
-	private static void renderPart(Geometry geometry, Part part, PoseStack matrices,
+	private static void renderPart(Geometry geometry, Part part,
+								   PoseStack matrices,
 								   MultiBufferSource consumers,
 								   HumanoidModel<?> baseModel, int light,
 								   LivingEntity entity, float limbAngle,
-								   float limbDistance, float headYaw,
-								   Set<Feature> installed, AnimationPose animation) {
+								   float limbDistance, float yHeadRot,
+								   Set<Feature> installed,
+								   AnimationPose animation) {
 		List<Cube> cubes = geometry.cubes.get(part);
 		if (cubes == null || cubes.isEmpty()) {
 			return;
@@ -169,24 +342,66 @@ public final class MechanicianArmorGeometry {
 		try {
 			ModelPart modelPart = part(baseModel, part);
 			modelPart.translateAndRotate(matrices);
-			net.minecraft.client.model.geom.PartPose origin = modelPart.getInitialPose();
+			net.minecraft.client.model.geom.PartPose origin =
+					modelPart.getInitialPose();
 			for (Cube cube : cubes) {
-				if (animation != null && part == Part.HEAD && "\u5934".equals(cube.boneName)) {
+				// The helmet bbmodel includes the vanilla head cube as an editing
+				// reference. Keep the player's face and skin; only A/B/C are armor.
+				if (animation != null && part == Part.HEAD
+						&& "\u5934".equals(cube.boneName)) {
 					continue;
 				}
 				if (cube.feature != null && !installed.contains(cube.feature)) {
 					continue;
 				}
+				if (cube.effectCube && !isBootThrusterEffectVisible(entity)) {
+					continue;
+				}
 				if (!isBoneChainVisible(geometry, cube, animation)) {
 					continue;
 				}
-				renderCube(matrices, consumers, geometry, cube, light, entity,
-						limbAngle, limbDistance, headYaw, origin.x, origin.y,
-						origin.z, animation);
+				renderCube(matrices, consumers, geometry, cube, light,
+						entity, limbAngle, limbDistance, yHeadRot,
+						origin.x, origin.y, origin.z,
+						animation, part);
 			}
 		} finally {
 			matrices.popPose();
 		}
+	}
+
+	private static boolean isBootThrusterEffectVisible(LivingEntity entity) {
+		if (entity == null) {
+			return false;
+		}
+		int entityId = entity.getId();
+		// 1. Jump thruster backpack actively thrusting (regular flight or special thrust)
+		JumpBackpackClientState.Phase jumpPhase =
+				JumpBackpackClientState.phase(entityId);
+		if (jumpPhase == JumpBackpackClientState.Phase.READY_TO_FLY
+				|| jumpPhase == JumpBackpackClientState.Phase.FLYING
+				|| jumpPhase == JumpBackpackClientState.Phase.HOVERING) {
+			return true;
+		}
+		com.mechaniciancombat.item.CombatBackpackAnimation.Phase backpackPhase =
+				com.mechaniciancombat.item.CombatBackpackAnimation.phase(entityId);
+		if (jumpPhase != JumpBackpackClientState.Phase.FALLING
+				&& (backpackPhase == com.mechaniciancombat.item.CombatBackpackAnimation.Phase.READY_TO_FLY
+						|| backpackPhase == com.mechaniciancombat.item.CombatBackpackAnimation.Phase.FLYING)) {
+			return true;
+		}
+		// 2. Player in swimming pose
+		if (entity.isSwimming()
+				|| entity.getPose() == net.minecraft.world.entity.Pose.SWIMMING) {
+			return true;
+		}
+		// 3. Boot thruster passive 2s slow-fall cushioning active
+		Minecraft client = Minecraft.getInstance();
+		if (client != null && entity == client.player) {
+			return ArmorAbilityClientState.bootSlowFallActive();
+		}
+		return !entity.onGround()
+				&& entity.hasEffect(net.minecraft.world.effect.MobEffects.SLOW_FALLING);
 	}
 
 	private static ModelPart part(HumanoidModel<?> model, Part part) {
@@ -200,19 +415,22 @@ public final class MechanicianArmorGeometry {
 		};
 	}
 
-	private static void renderCube(PoseStack matrices, MultiBufferSource consumers,
+	private static void renderCube(PoseStack matrices,
+								   MultiBufferSource consumers,
 								   Geometry geometry, Cube cube, int light,
 								   LivingEntity entity, float limbAngle,
-								   float limbDistance, float headYaw,
+								   float limbDistance, float yHeadRot,
 								   float bonePivotX, float bonePivotY,
-								   float bonePivotZ, AnimationPose animation) {
+								   float bonePivotZ,
+								   AnimationPose animation,
+								   Part bootNozzlePart) {
 		matrices.pushPose();
 		try {
 			applyBoneTransforms(matrices, geometry, cube, animation,
 					bonePivotX, bonePivotY, bonePivotZ);
 			if (cube.cloth != null) {
 				animateCloth(matrices, cube.cloth, entity, limbAngle,
-						limbDistance, headYaw);
+						limbDistance, yHeadRot);
 			}
 			if (cube.rotationX != 0.0F || cube.rotationY != 0.0F
 					|| cube.rotationZ != 0.0F) {
@@ -220,56 +438,64 @@ public final class MechanicianArmorGeometry {
 						(cube.pivotY - bonePivotY) * PIXEL,
 						(cube.pivotZ - bonePivotZ) * PIXEL);
 				if (cube.rotationZ != 0.0F) {
-					matrices.mulPose(Axis.ZN.rotationDegrees(cube.rotationZ));
+					matrices.mulPose(Axis.ZN.rotationDegrees(
+							cube.rotationZ));
 				}
 				if (cube.rotationY != 0.0F) {
-					matrices.mulPose(Axis.YP.rotationDegrees(cube.rotationY));
+					matrices.mulPose(Axis.YP.rotationDegrees(
+							cube.rotationY));
 				}
 				if (cube.rotationX != 0.0F) {
-					matrices.mulPose(Axis.XN.rotationDegrees(cube.rotationX));
+					matrices.mulPose(Axis.XN.rotationDegrees(
+							cube.rotationX));
 				}
 				matrices.translate(-(cube.pivotX - bonePivotX) * PIXEL,
 						-(cube.pivotY - bonePivotY) * PIXEL,
 						-(cube.pivotZ - bonePivotZ) * PIXEL);
 			}
 			drawCube(matrices, consumers, geometry, cube, light,
-					bonePivotX, bonePivotY, bonePivotZ);
+					bonePivotX, bonePivotY, bonePivotZ, entity, bootNozzlePart);
 		} finally {
 			matrices.popPose();
 		}
 	}
 
-	private static void applyBoneTransforms(PoseStack matrices, Geometry geometry,
-											Cube cube, AnimationPose animation,
-											float modelPivotX, float modelPivotY,
-											float modelPivotZ) {
+	private static void applyBoneTransforms(PoseStack matrices,
+			Geometry geometry, Cube cube, AnimationPose animation,
+			float modelPivotX, float modelPivotY, float modelPivotZ) {
 		for (BoneLink link : cube.boneChain) {
-			BoneTransform bone = sampleBone(geometry, link.name, animation);
+			BoneTransform bone = sampleBone(
+					geometry, link.name, animation);
 			float pivotX = (link.pivotX - modelPivotX) * PIXEL;
 			float pivotY = (link.pivotY - modelPivotY) * PIXEL;
 			float pivotZ = (link.pivotZ - modelPivotZ) * PIXEL;
 			matrices.translate(pivotX, pivotY, pivotZ);
-			matrices.translate(bone.positionX * PIXEL, -bone.positionY * PIXEL,
-					bone.positionZ * PIXEL);
+			matrices.translate(bone.positionX * PIXEL,
+					-bone.positionY * PIXEL, bone.positionZ * PIXEL);
 			if (bone.rotationZ != 0.0F) {
-				matrices.mulPose(Axis.ZP.rotationDegrees(bone.rotationZ));
+				matrices.mulPose(Axis.ZP.rotationDegrees(
+						bone.rotationZ));
 			}
 			if (bone.rotationY != 0.0F) {
-				matrices.mulPose(Axis.YN.rotationDegrees(bone.rotationY));
+				matrices.mulPose(Axis.YN.rotationDegrees(
+						bone.rotationY));
 			}
 			if (bone.rotationX != 0.0F) {
-				matrices.mulPose(Axis.XP.rotationDegrees(bone.rotationX));
+				matrices.mulPose(Axis.XP.rotationDegrees(
+						bone.rotationX));
 			}
 			matrices.scale(bone.scaleX, bone.scaleY, bone.scaleZ);
 			matrices.translate(-pivotX, -pivotY, -pivotZ);
 		}
 	}
 
-	private static boolean isBoneChainVisible(Geometry geometry, Cube cube,
-											  AnimationPose animation) {
+	private static boolean isBoneChainVisible(Geometry geometry,
+			Cube cube, AnimationPose animation) {
 		for (BoneLink link : cube.boneChain) {
-			BoneTransform bone = sampleBone(geometry, link.name, animation);
-			if (Math.abs(bone.scaleX) < 1.0E-4F || Math.abs(bone.scaleY) < 1.0E-4F
+			BoneTransform bone = sampleBone(
+					geometry, link.name, animation);
+			if (Math.abs(bone.scaleX) < 1.0E-4F
+					|| Math.abs(bone.scaleY) < 1.0E-4F
 					|| Math.abs(bone.scaleZ) < 1.0E-4F) {
 				return false;
 			}
@@ -277,7 +503,8 @@ public final class MechanicianArmorGeometry {
 		return true;
 	}
 
-	private static BoneTransform sampleBone(Geometry geometry, String boneName,
+	private static BoneTransform sampleBone(Geometry geometry,
+											String boneName,
 											AnimationPose animation) {
 		if (animation == null || boneName == null) {
 			return BoneTransform.IDENTITY;
@@ -290,16 +517,20 @@ public final class MechanicianArmorGeometry {
 		if (bone == null) {
 			return BoneTransform.IDENTITY;
 		}
-		float time = Mth.clamp(animation.seconds(), 0.0F, clip.length());
+		float time = Mth.clamp(animation.seconds,
+				0.0F, clip.length);
 		float[] position = sample(bone.position, time, 0.0F, 0.0F, 0.0F);
 		float[] rotation = sample(bone.rotation, time, 0.0F, 0.0F, 0.0F);
 		float[] scale = sample(bone.scale, time, 1.0F, 1.0F, 1.0F);
-		return new BoneTransform(position[0], position[1], position[2],
-				rotation[0], rotation[1], rotation[2], scale[0], scale[1], scale[2]);
+		return new BoneTransform(
+				position[0], position[1], position[2],
+				rotation[0], rotation[1], rotation[2],
+				scale[0], scale[1], scale[2]);
 	}
 
 	private static float[] sample(List<Keyframe> frames, float time,
-								  float defaultX, float defaultY, float defaultZ) {
+								  float defaultX, float defaultY,
+								  float defaultZ) {
 		if (frames.isEmpty()) {
 			return new float[]{defaultX, defaultY, defaultZ};
 		}
@@ -318,39 +549,53 @@ public final class MechanicianArmorGeometry {
 			}
 			Keyframe left = frames.get(index - 1);
 			float span = right.time - left.time;
-			float amount = span <= 1.0E-6F ? 1.0F : (time - left.time) / span;
-			return new float[]{Mth.lerp(amount, left.x, right.x),
+			float amount = span <= 1.0E-6F
+					? 1.0F : (time - left.time) / span;
+			return new float[]{
+					Mth.lerp(amount, left.x, right.x),
 					Mth.lerp(amount, left.y, right.y),
-					Mth.lerp(amount, left.z, right.z)};
+					Mth.lerp(amount, left.z, right.z)
+			};
 		}
 		return new float[]{last.x, last.y, last.z};
 	}
 
 	private static void animateCloth(PoseStack matrices, Cloth cloth,
 									 LivingEntity entity, float limbAngle,
-									 float limbDistance, float headYaw) {
-		float speed = Mth.clamp(entity.walkAnimation.speed() * 1.25F, 0.0F, 1.0F);
+									 float limbDistance, float yHeadRot) {
+		float speed = Mth.clamp(entity.walkAnimation.speed() * 1.25F,
+				0.0F, 1.0F);
 		float walk = Mth.sin(limbAngle) * limbDistance;
 		float idle = Mth.sin((entity.tickCount + limbAngle) * 0.09F);
 		float twistScale = cloth.back ? 0.30F : 0.22F;
 		float twistLimit = cloth.back ? 18.0F : 12.0F;
-		float twist = Mth.clamp(Mth.wrapDegrees(headYaw) * twistScale,
+		float twist = Mth.clamp(
+				Mth.wrapDegrees(yHeadRot) * twistScale,
 				-twistLimit, twistLimit);
-		float pitch = cloth.back
-				? 5.0F + speed * 36.0F + walk * 13.5F + idle * 3.0F
-				: -2.0F - speed * 7.0F - walk * 4.0F - idle;
+		float pitch;
+		if (cloth.back) {
+			// F2 is the rear drape. Keep its secondary motion pronounced so it
+			// reads as cloth instead of a rigid plate attachment.
+			pitch = 5.0F + speed * 36.0F + walk * 13.5F + idle * 3.0F;
+		} else {
+			pitch = -2.0F - speed * 7.0F - walk * 4.0F - idle;
+		}
 		matrices.translate(cloth.pivotX * PIXEL, cloth.pivotY * PIXEL,
 				cloth.pivotZ * PIXEL);
 		matrices.mulPose(Axis.XP.rotationDegrees(pitch));
-		matrices.mulPose(Axis.YP.rotationDegrees(cloth.back ? twist : twist * 0.55F));
+		matrices.mulPose(Axis.YP.rotationDegrees(
+				cloth.back ? twist : twist * 0.55F));
 		matrices.translate(-cloth.pivotX * PIXEL, -cloth.pivotY * PIXEL,
 				-cloth.pivotZ * PIXEL);
 	}
 
-	private static void drawCube(PoseStack matrices, MultiBufferSource consumers,
+	private static void drawCube(PoseStack matrices,
+								 MultiBufferSource consumers,
 								 Geometry geometry, Cube cube, int light,
-								 float bonePivotX, float bonePivotY,
-								 float bonePivotZ) {
+								 float bonePivotX,
+								 float bonePivotY, float bonePivotZ,
+								 LivingEntity entity,
+								 Part bootNozzlePart) {
 		float[] p = {
 				(cube.x0 - bonePivotX) * PIXEL,
 				(cube.y0 - bonePivotY) * PIXEL,
@@ -359,7 +604,10 @@ public final class MechanicianArmorGeometry {
 				(cube.y1 - bonePivotY) * PIXEL,
 				(cube.z1 - bonePivotZ) * PIXEL
 		};
+		PoseStack.Pose entry = matrices.last();
+		Matrix4f matrix = entry.pose();
 		Map<String, float[]> vertices = new HashMap<>();
+		// Minecraft model coordinates grow downward, so min-Y is the top face.
 		vertices.put("topLeftBack", new float[]{p[0], p[1], p[2]});
 		vertices.put("topRightBack", new float[]{p[0], p[1], p[5]});
 		vertices.put("bottomLeftBack", new float[]{p[0], p[4], p[2]});
@@ -368,21 +616,32 @@ public final class MechanicianArmorGeometry {
 		vertices.put("topRightFront", new float[]{p[3], p[1], p[5]});
 		vertices.put("bottomLeftFront", new float[]{p[3], p[4], p[2]});
 		vertices.put("bottomRightFront", new float[]{p[3], p[4], p[5]});
-
-		PoseStack.Pose entry = matrices.last();
-		Matrix4f matrix = entry.pose();
 		for (Map.Entry<String, Face> entryFace : cube.faces.entrySet()) {
 			String direction = entryFace.getKey().toUpperCase(Locale.ROOT);
 			Face face = entryFace.getValue();
 			String[] order = vertexOrder(direction,
 					cube.topFaceXFlip && "UP".equals(direction));
-			float[][] uvs = faceUvs(face, geometry.uvWidth(face.textureIndex),
-					geometry.uvHeight(face.textureIndex));
+			float[][] uvs;
+			if (cube.effectCube) {
+				int frame = (int) ((net.minecraft.Util.getMillis()
+						/ BOOTS_EFFECT_FRAME_MS) % BOOTS_EFFECT_FRAME_COUNT);
+				uvs = faceUvsFlipbook(face,
+						geometry.uvWidth(face.textureIndex),
+						BOOTS_EFFECT_FRAME_HEIGHT * BOOTS_EFFECT_FRAME_COUNT,
+						frame * (float) BOOTS_EFFECT_FRAME_HEIGHT);
+			} else {
+				uvs = faceUvs(face,
+						geometry.uvWidth(face.textureIndex),
+						geometry.uvHeight(face.textureIndex));
+			}
 			float[] normal = normalOf(direction);
 			ResourceLocation texture = geometry.texture(face.textureIndex);
 			RenderType layer;
+			boolean fullBright = cube.feature == Feature.C3 || cube.effectCube;
 			if (cube.feature == Feature.C3) {
 				AnimatableTexture.setAndUpdate(texture);
+				layer = RenderType.entityCutoutNoCull(texture);
+			} else if (cube.effectCube) {
 				layer = RenderType.entityCutoutNoCull(texture);
 			} else {
 				layer = RenderType.armorCutoutNoCull(texture);
@@ -394,11 +653,69 @@ public final class MechanicianArmorGeometry {
 						.color(255, 255, 255, 255)
 						.uv(uvs[i][0], uvs[i][1])
 						.overlayCoords(OverlayTexture.NO_OVERLAY)
-						.uv2(cube.feature == Feature.C3 ? LightTexture.FULL_BRIGHT : light)
-						.normal(entry.normal(), normal[0], normal[1], normal[2])
-						.endVertex();
+						.uv2(fullBright
+								? LightTexture.FULL_BRIGHT
+								: light)
+						.normal(entry.normal(), normal[0], normal[1], normal[2]);
 			}
 		}
+	}
+
+	private static void recordBootThrusterNozzle(Matrix4f matrix,
+												 float[] p,
+												 LivingEntity entity,
+												 Part bootNozzlePart) {
+		Minecraft client = Minecraft.getInstance();
+		if (client == null || client.gameRenderer == null || client.level == null) {
+			return;
+		}
+		float tickDelta = client.getFrameTime();
+		float cx = (p[0] + p[3]) * 0.5F;
+		float cy = (p[1] + p[4]) * 0.5F;
+		float cz = (p[2] + p[5]) * 0.5F;
+		Vector4f transformed = matrix.transform(new Vector4f(cx, cy, cz, 1.0F));
+		if (!Float.isFinite(transformed.x) || !Float.isFinite(transformed.y)
+				|| !Float.isFinite(transformed.z)) {
+			return;
+		}
+		Vec3 renderSpace = new Vec3(transformed.x, transformed.y, transformed.z);
+		Vec3 camera = client.gameRenderer.getMainCamera().getPosition();
+		Vec3 entityAnchor = entity.getPosition(tickDelta).add(0.0D, 0.45D, 0.0D);
+		Vec3 cameraRelative = renderSpace.add(camera);
+		Vec3 best = null;
+		double bestDistance = Double.MAX_VALUE;
+		for (Vec3 candidate : List.of(cameraRelative, renderSpace)) {
+			double distance = candidate.distanceToSqr(entityAnchor);
+			if (distance <= 6.25D && distance < bestDistance) {
+				best = candidate;
+				bestDistance = distance;
+			}
+		}
+		if (best == null) {
+			return;
+		}
+		ThrusterGlowParticle.NozzleSlot slot = bootNozzlePart == Part.LEFT_LEG
+				? ThrusterGlowParticle.NozzleSlot.BOOT_LEFT
+				: ThrusterGlowParticle.NozzleSlot.BOOT_RIGHT;
+		ThrusterGlowParticle.recordNozzlePosition(entity, slot, best, tickDelta);
+	}
+
+	private static float[][] faceUvsFlipbook(Face face, int width, int totalHeight,
+											 float vOffsetPixels) {
+		float u0 = face.u0 / width;
+		float v0 = (face.v0 + vOffsetPixels) / totalHeight;
+		float u1 = face.u1 / width;
+		float v1 = (face.v1 + vOffsetPixels) / totalHeight;
+		float[][] out = {{u1, v0}, {u0, v0}, {u0, v1}, {u1, v1}};
+		if (face.rotation == 0.0F) {
+			return out;
+		}
+		int quarterTurns = Math.floorMod(Math.round(face.rotation / 90.0F), 4);
+		float[][] rotated = new float[4][];
+		for (int index = 0; index < 4; index++) {
+			rotated[index] = out[(index + quarterTurns) % 4];
+		}
+		return rotated;
 	}
 
 	private static float[][] faceUvs(Face face, int width, int height) {
@@ -435,24 +752,32 @@ public final class MechanicianArmorGeometry {
 	private static String[] vertexOrder(String direction, boolean topFaceXFlip) {
 		if ("UP".equals(direction)) {
 			return topFaceXFlip
-					? new String[]{"topLeftFront", "topLeftBack",
+					? new String[]{
+							"topLeftFront", "topLeftBack",
 							"topRightBack", "topRightFront"}
-					: new String[]{"topLeftBack", "topLeftFront",
+					: new String[]{
+							"topLeftBack", "topLeftFront",
 							"topRightFront", "topRightBack"};
 		}
 		return switch (direction) {
-			case "WEST" -> new String[]{"topRightBack", "topLeftBack",
+			case "WEST" -> new String[]{
+					"topRightBack", "topLeftBack",
 					"bottomLeftBack", "bottomRightBack"};
-			case "EAST" -> new String[]{"topLeftFront", "topRightFront",
+			case "EAST" -> new String[]{
+					"topLeftFront", "topRightFront",
 					"bottomRightFront", "bottomLeftFront"};
-			case "NORTH" -> new String[]{"topLeftBack", "topLeftFront",
+			case "NORTH" -> new String[]{
+					"topLeftBack", "topLeftFront",
 					"bottomLeftFront", "bottomLeftBack"};
-			case "SOUTH" -> new String[]{"topRightFront", "topRightBack",
+			case "SOUTH" -> new String[]{
+					"topRightFront", "topRightBack",
 					"bottomRightBack", "bottomRightFront"};
-			case "DOWN" -> new String[]{"bottomLeftBack", "bottomLeftFront",
-					"bottomRightFront", "bottomRightBack"};
-			default -> new String[]{"bottomLeftBack", "bottomLeftFront",
-					"bottomRightFront", "bottomRightBack"};
+			case "DOWN" -> new String[]{
+					"bottomRightBack", "bottomRightFront",
+					"bottomLeftFront", "bottomLeftBack"};
+			default -> new String[]{
+					"bottomRightBack", "bottomRightFront",
+					"bottomLeftFront", "bottomLeftBack"};
 		};
 	}
 
@@ -462,41 +787,79 @@ public final class MechanicianArmorGeometry {
 			case "EAST" -> new float[]{1.0F, 0.0F, 0.0F};
 			case "NORTH" -> new float[]{0.0F, 0.0F, -1.0F};
 			case "SOUTH" -> new float[]{0.0F, 0.0F, 1.0F};
+			// Projected armor vertices use Minecraft's Y-down model space:
+			// the geometric top face faces -Y, while the bottom faces +Y.
 			case "UP" -> new float[]{0.0F, -1.0F, 0.0F};
 			default -> new float[]{0.0F, 1.0F, 0.0F};
 		};
 	}
 
 	private static Geometry get(MechanicianArmorPiece piece) {
-		return CACHE.computeIfAbsent(piece, MechanicianArmorGeometry::load);
+		return CACHE.computeIfAbsent(piece,
+				p -> load(p.modelLocation(), p.textureLocation()));
 	}
 
-	private static Geometry load(MechanicianArmorPiece piece) {
-		JsonObject document = read(piece);
+	private static Geometry getShoulderShield() {
+		if (shoulderShieldGeometry == null) {
+			shoulderShieldGeometry = load(
+					SHOULDER_SHIELD_MODEL, SHOULDER_SHIELD_TEXTURE);
+		}
+		return shoulderShieldGeometry;
+	}
+
+	private static Geometry getBootsThruster() {
+		if (bootsThrusterGeometry == null) {
+			bootsThrusterGeometry = load(
+					BOOTS_THRUSTER_MODEL, BOOTS_THRUSTER_TEXTURE);
+		}
+		return bootsThrusterGeometry;
+	}
+
+	private static Geometry load(ResourceLocation modelLocation,
+								 ResourceLocation defaultTexture) {
+		JsonObject document = read(modelLocation);
 		Map<String, JsonObject> elements = new HashMap<>();
 		for (JsonElement element : document.getAsJsonArray("elements")) {
 			JsonObject cube = element.getAsJsonObject();
-			if ("cube".equals(cube.has("type") ? cube.get("type").getAsString() : "cube")) {
+			if ("cube".equals(cube.has("type")
+					? cube.get("type").getAsString() : "cube")) {
 				elements.put(cube.get("uuid").getAsString(), cube);
+			}
+		}
+		// Blockbench 5.0+ stores group metadata (name/origin) in a top-level
+		// "groups" array while "outliner" nodes hold only uuid + children.
+		Map<String, JsonObject> groups = new HashMap<>();
+		if (document.has("groups") && document.get("groups").isJsonArray()) {
+			for (JsonElement groupElement : document.getAsJsonArray("groups")) {
+				if (groupElement.isJsonObject()) {
+					JsonObject group = groupElement.getAsJsonObject();
+					if (group.has("uuid")) {
+						groups.put(group.get("uuid").getAsString(), group);
+					}
+				}
 			}
 		}
 		Map<Part, List<Cube>> cubes = new EnumMap<>(Part.class);
 		for (JsonElement topLevel : document.getAsJsonArray("outliner")) {
 			if (topLevel.isJsonObject()) {
-				walkBone(topLevel.getAsJsonObject(), null, null, null, null,
-						0.0F, 0.0F, 0.0F, elements, cubes, List.of());
+				walkBone(topLevel.getAsJsonObject(), null, null, null,
+						null, 0.0F, 0.0F, 0.0F, elements, groups, cubes,
+						List.of());
 			}
 		}
 		Map<Integer, TextureInfo> textures = new HashMap<>();
 		JsonArray sourceTextures = document.getAsJsonArray("textures");
 		for (int index = 0; index < sourceTextures.size(); index++) {
-			JsonObject sourceTexture = sourceTextures.get(index).getAsJsonObject();
+			JsonObject sourceTexture =
+					sourceTextures.get(index).getAsJsonObject();
 			String name = sourceTexture.get("name").getAsString();
 			ResourceLocation texture = switch (name) {
-				case "eng_chain.png" -> TkGun.id("textures/entity/mechanician_soul_chain.png");
-				case "\u7075\u9b42\u4e4b\u951a.png" ->
-						TkGun.id("textures/entity/soul_anchor_armor.png");
-				default -> piece.textureLocation();
+				case "eng_chain.png" -> new ResourceLocation("tkgun",
+						"textures/entity/mechanician_soul_chain.png");
+				case "灵魂之锚.png" -> new ResourceLocation("tkgun",
+						"textures/entity/soul_anchor_armor.png");
+				case "blaze.png" -> BOOTS_THRUSTER_EFFECT_TEXTURE;
+				default -> defaultTexture;
 			};
 			textures.put(index, new TextureInfo(texture,
 					sourceTexture.has("uv_width")
@@ -507,46 +870,59 @@ public final class MechanicianArmorGeometry {
 		return new Geometry(textures, cubes, loadAnimations(document));
 	}
 
-	private static Map<String, AnimationClip> loadAnimations(JsonObject document) {
+	private static Map<String, AnimationClip> loadAnimations(
+			JsonObject document) {
 		Map<String, AnimationClip> animations = new HashMap<>();
-		if (!document.has("animations") || !document.get("animations").isJsonArray()) {
+		if (!document.has("animations")
+				|| !document.get("animations").isJsonArray()) {
 			return animations;
 		}
-		for (JsonElement animationElement : document.getAsJsonArray("animations")) {
+		for (JsonElement animationElement :
+				document.getAsJsonArray("animations")) {
 			JsonObject animation = animationElement.getAsJsonObject();
 			String name = animation.get("name").getAsString();
-			float length = animation.has("length") ? animation.get("length").getAsFloat() : 0.0F;
+			float length = animation.has("length")
+					? animation.get("length").getAsFloat() : 0.0F;
 			Map<String, BoneClip> bones = new HashMap<>();
-			if (animation.has("animators") && animation.get("animators").isJsonObject()) {
-				for (JsonElement animatorElement : animation.getAsJsonObject("animators")
-						.asMap().values()) {
+			if (animation.has("animators")
+					&& animation.get("animators").isJsonObject()) {
+				for (JsonElement animatorElement :
+						animation.getAsJsonObject("animators")
+								.asMap().values()) {
 					JsonObject animator = animatorElement.getAsJsonObject();
-					String boneName = animator.has("name") ? animator.get("name").getAsString() : "";
+					String boneName = animator.has("name")
+							? animator.get("name").getAsString() : "";
 					if (boneName.isEmpty() || !animator.has("keyframes")) {
 						continue;
 					}
 					List<Keyframe> position = new ArrayList<>();
 					List<Keyframe> rotation = new ArrayList<>();
 					List<Keyframe> scale = new ArrayList<>();
-					for (JsonElement keyframeElement : animator.getAsJsonArray("keyframes")) {
+					for (JsonElement keyframeElement :
+							animator.getAsJsonArray("keyframes")) {
 						JsonObject keyframe = keyframeElement.getAsJsonObject();
 						if (!keyframe.has("data_points")
-								|| keyframe.getAsJsonArray("data_points").isEmpty()) {
+								|| keyframe.getAsJsonArray("data_points")
+								.isEmpty()) {
 							continue;
 						}
 						String channel = keyframe.has("channel")
 								? keyframe.get("channel").getAsString() : "";
-						if (!"rotation".equals(channel) && !"position".equals(channel)
+						if (!"rotation".equals(channel)
+								&& !"position".equals(channel)
 								&& !"scale".equals(channel)) {
 							continue;
 						}
-						JsonObject point = keyframe.getAsJsonArray("data_points")
-								.get(0).getAsJsonObject();
-						if (!point.has("x") || !point.has("y") || !point.has("z")) {
+						JsonObject point = keyframe.getAsJsonArray(
+								"data_points").get(0).getAsJsonObject();
+						if (!point.has("x") || !point.has("y")
+								|| !point.has("z")) {
 							continue;
 						}
-						Keyframe frame = new Keyframe(keyframe.get("time").getAsFloat(),
-								point.get("x").getAsFloat(), point.get("y").getAsFloat(),
+						Keyframe frame = new Keyframe(
+								keyframe.get("time").getAsFloat(),
+								point.get("x").getAsFloat(),
+								point.get("y").getAsFloat(),
 								point.get("z").getAsFloat());
 						switch (channel) {
 							case "position" -> position.add(frame);
@@ -556,11 +932,13 @@ public final class MechanicianArmorGeometry {
 							}
 						}
 					}
-					Comparator<Keyframe> byTime = Comparator.comparingDouble(frame -> frame.time);
+					Comparator<Keyframe> byTime =
+							Comparator.comparingDouble(frame -> frame.time);
 					position.sort(byTime);
 					rotation.sort(byTime);
 					scale.sort(byTime);
-					bones.put(boneName, new BoneClip(position, rotation, scale));
+					bones.put(boneName,
+							new BoneClip(position, rotation, scale));
 				}
 			}
 			animations.put(name, new AnimationClip(length, bones));
@@ -568,36 +946,50 @@ public final class MechanicianArmorGeometry {
 		return animations;
 	}
 
-	private static void walkBone(JsonObject bone, Part inheritedPart, Cloth inheritedCloth,
-								 Feature inheritedFeature, String inheritedBoneName,
-								 float inheritedPivotX, float inheritedPivotY,
-								 float inheritedPivotZ, Map<String, JsonObject> elements,
-								 Map<Part, List<Cube>> cubes, List<BoneLink> inheritedChain) {
-		String name = bone.has("name") ? bone.get("name").getAsString() : "";
+	private static void walkBone(JsonObject bone, Part inheritedPart,
+								 Cloth inheritedCloth,
+								 Feature inheritedFeature,
+								 String inheritedBoneName,
+								 float inheritedPivotX,
+								 float inheritedPivotY,
+								 float inheritedPivotZ,
+								 Map<String, JsonObject> elements,
+								 Map<String, JsonObject> groups,
+								 Map<Part, List<Cube>> cubes,
+								 List<BoneLink> inheritedChain) {
+		JsonObject meta = bone;
+		if (!bone.has("name") && bone.has("uuid")) {
+			JsonObject resolved = groups.get(bone.get("uuid").getAsString());
+			if (resolved != null) {
+				meta = resolved;
+			}
+		}
+		String name = meta.has("name") ? meta.get("name").getAsString() : "";
 		String boneName = name.isEmpty() ? inheritedBoneName : name;
-		float[] boneOrigin = vector(bone.has("origin")
-				? bone.getAsJsonArray("origin") : null,
+		float[] boneOrigin = vector(
+				meta.has("origin") ? meta.getAsJsonArray("origin") : null,
 				inheritedPivotX, inheritedPivotY, inheritedPivotZ);
 		float bonePivotX = boneOrigin[0];
 		float bonePivotY = 24.0F - boneOrigin[1];
 		float bonePivotZ = boneOrigin[2];
 		List<BoneLink> boneChain = new ArrayList<>(inheritedChain);
-		boneChain.add(new BoneLink(boneName, bonePivotX, bonePivotY, bonePivotZ));
+		boneChain.add(new BoneLink(
+				boneName, bonePivotX, bonePivotY, bonePivotZ));
 		Part part = partFor(name);
 		if (part == null) {
 			part = inheritedPart;
 		}
 		Feature feature = switch (name) {
-			case "pauldorn_left" -> Feature.C2;
 			case "undying_totem", "totem" -> Feature.C1;
 			case "soul_chain" -> Feature.C3;
-			case "\u7075\u9b42\u4e4b\u951a" -> Feature.T1;
+			case "灵魂之锚" -> Feature.T1;
 			default -> inheritedFeature;
 		};
 		Cloth cloth = inheritedCloth;
 		if ("F1".equals(name) || "F2".equals(name)) {
-			float[] pivot = vector(bone.getAsJsonArray("origin"), 0, 0, 0);
-			cloth = new Cloth("F2".equals(name), pivot[0], 24.0F - pivot[1], pivot[2]);
+			float[] pivot = vector(meta.getAsJsonArray("origin"), 0, 0, 0);
+			cloth = new Cloth("F2".equals(name), pivot[0], 24.0F - pivot[1],
+					pivot[2]);
 		}
 		JsonArray children = bone.has("children")
 				? bone.getAsJsonArray("children") : new JsonArray();
@@ -607,27 +999,31 @@ public final class MechanicianArmorGeometry {
 				if (element != null && part != null) {
 					cubes.computeIfAbsent(part, ignored -> new ArrayList<>())
 							.add(toCube(element, cloth, feature, boneName,
-									bonePivotX, bonePivotY, bonePivotZ, boneChain));
+									bonePivotX, bonePivotY, bonePivotZ,
+									boneChain));
 				}
 			} else if (child.isJsonObject()) {
 				JsonObject childBone = child.getAsJsonObject();
 				if (!"locator".equals(childBone.has("type")
 						? childBone.get("type").getAsString() : "bone")) {
 					walkBone(childBone, part, cloth, feature, boneName,
-							bonePivotX, bonePivotY, bonePivotZ, elements, cubes, boneChain);
+							bonePivotX, bonePivotY, bonePivotZ,
+							elements, groups, cubes, boneChain);
 				}
 			}
 		}
 	}
 
 	private static Cube toCube(JsonObject element, Cloth cloth, Feature feature,
-							   String boneName, float bonePivotX, float bonePivotY,
-							   float bonePivotZ, List<BoneLink> boneChain) {
+							   String boneName, float bonePivotX,
+							   float bonePivotY, float bonePivotZ,
+							   List<BoneLink> boneChain) {
 		float[] from = vector(element.getAsJsonArray("from"), 0, 0, 0);
 		float[] to = vector(element.getAsJsonArray("to"), 0, 0, 0);
 		float[] pivot = vector(element.has("origin")
 				? element.getAsJsonArray("origin") : null,
-				(from[0] + to[0]) * 0.5F, (from[1] + to[1]) * 0.5F,
+				(from[0] + to[0]) * 0.5F,
+				(from[1] + to[1]) * 0.5F,
 				(from[2] + to[2]) * 0.5F);
 		float[] rotation = vector(element.has("rotation")
 				? element.getAsJsonArray("rotation") : null, 0, 0, 0);
@@ -635,7 +1031,8 @@ public final class MechanicianArmorGeometry {
 		JsonObject sourceFaces = element.getAsJsonObject("faces");
 		for (String direction : sourceFaces.keySet()) {
 			JsonObject sourceFace = sourceFaces.getAsJsonObject(direction);
-			if (!sourceFace.has("uv") || (sourceFace.has("texture")
+			if (!sourceFace.has("uv")
+					|| (sourceFace.has("texture")
 					&& sourceFace.get("texture").isJsonNull())) {
 				continue;
 			}
@@ -648,32 +1045,40 @@ public final class MechanicianArmorGeometry {
 					? sourceFace.get("rotation").getAsFloat() : 0.0F;
 			int textureIndex = sourceFace.has("texture")
 					? sourceFace.get("texture").getAsInt() : 0;
-			faces.put(direction, new Face(u0, v0, u1, v1, uvRotation, textureIndex));
+			faces.put(direction,
+					new Face(u0, v0, u1, v1, uvRotation, textureIndex));
 		}
-		return new Cube(Math.min(from[0], to[0]), 24.0F - Math.max(from[1], to[1]),
-				Math.min(from[2], to[2]), Math.max(from[0], to[0]),
-				24.0F - Math.min(from[1], to[1]), Math.max(from[2], to[2]),
+		boolean effectCube = element.has("name")
+				&& "effect".equals(element.get("name").getAsString());
+		return new Cube(
+				Math.min(from[0], to[0]), 24.0F - Math.max(from[1], to[1]),
+				Math.min(from[2], to[2]),
+				Math.max(from[0], to[0]), 24.0F - Math.min(from[1], to[1]),
+				Math.max(from[2], to[2]),
 				pivot[0], 24.0F - pivot[1], pivot[2],
 				rotation[0], rotation[1], rotation[2],
-				Math.abs(rotation[2]) >= 89.0F, faces, cloth, feature, boneName,
-				bonePivotX, bonePivotY, bonePivotZ, boneChain);
+				Math.abs(rotation[2]) >= 89.0F, faces, cloth, feature,
+				effectCube, boneName, bonePivotX, bonePivotY, bonePivotZ,
+				boneChain);
 	}
 
 	private static Part partFor(String name) {
 		return switch (name) {
 			case "\u5934" -> Part.HEAD;
 			case "\u4e0a\u534a\u8eab", "\u80f8\u7532" -> Part.BODY;
+			// The authored negative-X limb is the vanilla right limb.
 			case "\u5de6\u81c2" -> Part.RIGHT_ARM;
 			case "\u53f3\u81c2" -> Part.LEFT_ARM;
-			case "\u5de6\u817f" -> Part.RIGHT_LEG;
-			case "\u53f3\u817f" -> Part.LEFT_LEG;
+			case "\u5de6\u817f", "\u63a8\u8fdb\u5de6\u817f" -> Part.RIGHT_LEG;
+			case "\u53f3\u817f", "\u63a8\u8fdb\u53f3\u817f" -> Part.LEFT_LEG;
 			default -> null;
 		};
 	}
 
-	private static JsonObject read(MechanicianArmorPiece piece) {
-		String path = "/assets/tkgun/" + piece.modelLocation().getPath();
-		try (InputStream stream = MechanicianArmorGeometry.class.getResourceAsStream(path)) {
+	private static JsonObject read(ResourceLocation modelLocation) {
+		String path = "/assets/tkgun/" + modelLocation.getPath();
+		try (InputStream stream = MechanicianArmorGeometry.class
+				.getResourceAsStream(path)) {
 			if (stream == null) {
 				throw new IllegalStateException("Missing armor model " + path);
 			}
@@ -688,8 +1093,8 @@ public final class MechanicianArmorGeometry {
 		if (array == null) {
 			return new float[]{x, y, z};
 		}
-		return new float[]{array.get(0).getAsFloat(), array.get(1).getAsFloat(),
-				array.get(2).getAsFloat()};
+		return new float[]{array.get(0).getAsFloat(),
+				array.get(1).getAsFloat(), array.get(2).getAsFloat()};
 	}
 
 	private record Geometry(Map<Integer, TextureInfo> textures,
@@ -708,8 +1113,10 @@ public final class MechanicianArmorGeometry {
 		}
 
 		private TextureInfo info(int index) {
-			return textures.getOrDefault(index, textures.getOrDefault(0,
-					new TextureInfo(TkGun.id("textures/entity/mechanician_downsuit.png"),
+			return textures.getOrDefault(index,
+					textures.getOrDefault(0, new TextureInfo(
+							new ResourceLocation("tkgun",
+									"textures/entity/mechanician_chestplate.png"),
 							TEXTURE_WIDTH, TEXTURE_HEIGHT)));
 		}
 	}
@@ -717,41 +1124,51 @@ public final class MechanicianArmorGeometry {
 	private record TextureInfo(ResourceLocation texture, int uvWidth, int uvHeight) {
 	}
 
-	private record Face(float u0, float v0, float u1, float v1, float rotation,
-						int textureIndex) {
+	private record Face(float u0, float v0, float u1, float v1,
+						float rotation, int textureIndex) {
 	}
 
 	private record AnimationPose(String name, float seconds) {
 	}
 
-	private record AnimationClip(float length, Map<String, BoneClip> bones) {
+	private record AnimationClip(float length,
+								 Map<String, BoneClip> bones) {
 	}
 
-	private record BoneClip(List<Keyframe> position, List<Keyframe> rotation,
+	private record BoneClip(List<Keyframe> position,
+							List<Keyframe> rotation,
 							List<Keyframe> scale) {
 	}
 
 	private record Keyframe(float time, float x, float y, float z) {
 	}
 
-	private record BoneTransform(float positionX, float positionY, float positionZ,
-								 float rotationX, float rotationY, float rotationZ,
-								 float scaleX, float scaleY, float scaleZ) {
+	private record BoneTransform(
+			float positionX, float positionY, float positionZ,
+			float rotationX, float rotationY, float rotationZ,
+			float scaleX, float scaleY, float scaleZ) {
 		private static final BoneTransform IDENTITY = new BoneTransform(
-				0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F, 1.0F, 1.0F);
+				0.0F, 0.0F, 0.0F,
+				0.0F, 0.0F, 0.0F,
+				1.0F, 1.0F, 1.0F);
 	}
 
-	private record Cloth(boolean back, float pivotX, float pivotY, float pivotZ) {
+	private record Cloth(boolean back, float pivotX, float pivotY,
+						 float pivotZ) {
 	}
 
-	private record BoneLink(String name, float pivotX, float pivotY, float pivotZ) {
+	private record BoneLink(String name, float pivotX, float pivotY,
+							float pivotZ) {
 	}
 
-	private record Cube(float x0, float y0, float z0, float x1, float y1, float z1,
+	private record Cube(float x0, float y0, float z0,
+						float x1, float y1, float z1,
 						float pivotX, float pivotY, float pivotZ,
 						float rotationX, float rotationY, float rotationZ,
-						boolean topFaceXFlip, Map<String, Face> faces, Cloth cloth,
-						Feature feature, String boneName, float bonePivotX,
-						float bonePivotY, float bonePivotZ, List<BoneLink> boneChain) {
+						boolean topFaceXFlip,
+						Map<String, Face> faces, Cloth cloth,
+						Feature feature, boolean effectCube, String boneName,
+						float bonePivotX, float bonePivotY,
+						float bonePivotZ, List<BoneLink> boneChain) {
 	}
 }

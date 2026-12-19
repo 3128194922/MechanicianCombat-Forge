@@ -1,27 +1,33 @@
 package com.mechaniciancombat.screen;
 
-import com.mechaniciancombat.ArmorAbilities;
 import com.mechaniciancombat.TkGunServer;
 import com.mechaniciancombat.item.ArmorPartItem;
 import com.mechaniciancombat.item.ArmorUpgradeData;
-import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
-import net.minecraft.world.entity.EquipmentSlot;
-import net.minecraft.world.entity.player.Inventory;
-import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.inventory.Slot;
-import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.flag.FeatureFlagSet;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceLocation;
 
 import java.util.Objects;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Proxy;
+import java.util.Arrays;
 
 /**
- * 装备查看 + 胸甲/护腿/靴子模块安装台。
+ * Equipment viewer and chestplate module installer.
  *
- * <p>三个护甲槽只是当前装备的镜像，不可取出/放入；九个模块槽按 C/T/F 分组，
- * 内容会写回对应护甲物品的 NBT。</p>
+ * <p>The three authored slots mirror the player's chest, legs and feet
+ * equipment slots. They are never extracted, inserted or persisted.</p>
  */
 public final class ArmorModificationTableScreenHandler extends AbstractContainerMenu {
 	public static final int ARMOR_SLOT_START = 0;
@@ -32,19 +38,37 @@ public final class ArmorModificationTableScreenHandler extends AbstractContainer
 	public static final int HOTBAR_SLOT_START = PLAYER_SLOT_START + 27;
 
 	private static final EquipmentSlot[] DISPLAY_SLOTS = {
-			EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET
+			EquipmentSlot.CHEST,
+			EquipmentSlot.LEGS,
+			EquipmentSlot.FEET
 	};
-	private static final int[][] ARMOR_SLOT_POSITIONS = {{7, 11}, {7, 29}, {7, 47}};
+	private static final int[][] ARMOR_SLOT_POSITIONS = {
+			{7, 11},
+			{7, 29},
+			{7, 47}
+	};
 	private static final int[][] PART_SLOT_POSITIONS = {
-			{26, 11}, {44, 11}, {62, 11},
-			{26, 29}, {44, 29}, {62, 29},
-			{26, 47}, {44, 47}, {62, 47}
+			{26, 11},
+			{44, 11},
+			{62, 11},
+			{26, 29},
+			{44, 29},
+			{62, 29},
+			{26, 47},
+			{44, 47},
+			{62, 47}
 	};
 	private static final ArmorPartItem.Kind[] PART_SECTIONS = {
-			ArmorPartItem.Kind.C1, ArmorPartItem.Kind.T1, ArmorPartItem.Kind.F1
+			ArmorPartItem.Kind.C1,
+			ArmorPartItem.Kind.T1,
+			ArmorPartItem.Kind.F1
 	};
 
-	public static MenuType<ArmorModificationTableScreenHandler> TYPE;
+	public static final MenuType<ArmorModificationTableScreenHandler> TYPE =
+			net.minecraftforge.common.extensions.IForgeMenuType.create(
+					(containerId, inventory, data) ->
+							new ArmorModificationTableScreenHandler(
+									containerId, inventory, data.readBlockPos()));
 
 	private final BlockPos pos;
 	private final Player owner;
@@ -55,8 +79,10 @@ public final class ArmorModificationTableScreenHandler extends AbstractContainer
 	};
 	private boolean syncing;
 
-	public ArmorModificationTableScreenHandler(int containerId, Inventory playerInventory,
-											   BlockPos pos) {
+	public ArmorModificationTableScreenHandler(
+			int containerId,
+			Inventory playerInventory,
+			BlockPos pos) {
 		super(TYPE, containerId);
 		this.pos = pos.immutable();
 		this.owner = playerInventory.player;
@@ -70,7 +96,7 @@ public final class ArmorModificationTableScreenHandler extends AbstractContainer
 				}
 
 				@Override
-				public boolean mayPickup(Player player) {
+				public boolean mayPickup(Player playerEntity) {
 					return false;
 				}
 			});
@@ -92,13 +118,26 @@ public final class ArmorModificationTableScreenHandler extends AbstractContainer
 		}
 		for (int row = 0; row < 3; row++) {
 			for (int column = 0; column < 9; column++) {
-				addSlot(new Slot(playerInventory, column + row * 9 + 9,
-						8 + column * 18, 84 + row * 18));
+				addSlot(new Slot(
+						playerInventory,
+						column + row * 9 + 9,
+						8 + column * 18,
+						84 + row * 18));
 			}
 		}
 		for (int column = 0; column < 9; column++) {
 			addSlot(new Slot(playerInventory, column, 8 + column * 18, 142));
 		}
+		syncTableState();
+	}
+
+	private ArmorModificationTableScreenHandler(
+			int containerId, Inventory playerInventory) {
+		this(containerId, playerInventory, BlockPos.ZERO);
+	}
+
+	/** Persists any pending edits in the working part slots onto equipped armor. */
+	public void flushPartSlots() {
 		syncTableState();
 	}
 
@@ -109,7 +148,7 @@ public final class ArmorModificationTableScreenHandler extends AbstractContainer
 	}
 
 	private void syncTableState() {
-		if (syncing || !(owner instanceof net.minecraft.server.level.ServerPlayer player)) {
+		if (syncing || !(owner instanceof ServerPlayer player)) {
 			return;
 		}
 		syncing = true;
@@ -118,70 +157,94 @@ public final class ArmorModificationTableScreenHandler extends AbstractContainer
 				ItemStack equipped = player.getItemBySlot(DISPLAY_SLOTS[index]);
 				ItemStack displayed = armorInventory.getItem(index);
 				if (!ItemStack.matches(displayed, equipped)) {
-					armorInventory.setItem(index, equipped.isEmpty() ? ItemStack.EMPTY : equipped.copy());
+					armorInventory.setItem(index,
+							equipped.isEmpty() ? ItemStack.EMPTY : equipped.copy());
 				}
 			}
 			boolean chestChanged = false;
+			var registries = player.serverLevel().registryAccess();
 			for (int section = 0; section < PART_SECTIONS.length; section++) {
 				ArmorPartItem.Kind sectionKind = PART_SECTIONS[section];
-				ItemStack container = ArmorUpgradeData.equippedPartContainer(player, sectionKind);
-				if (!ItemStack.matches(container, lastPartContainers[section])) {
-					loadPartSlots(container, section);
+				ItemStack container = ArmorUpgradeData.equippedPartContainer(
+						player, sectionKind);
+				if (!ItemStack.matches(container,
+						lastPartContainers[section])) {
+					loadPartSlots(container, section, registries);
 				}
-				boolean changed = persistPartSlots(container, section);
+				boolean changed = persistPartSlots(
+						container, section, registries);
 				if (changed) {
-					player.setItemSlot(sectionKind.equipmentSlot(), container.copy());
-					if (sectionKind.group() == ArmorPartItem.Kind.Group.CHEST) {
+					com.mechaniciancombat.ArmorEquipmentTransaction
+							.begin(player);
+					try {
+						player.setItemSlot(sectionKind.equipmentSlot(),
+								container.copy());
+					} finally {
+						com.mechaniciancombat.ArmorEquipmentTransaction
+								.end(player);
+					}
+					if (sectionKind.group()
+							== ArmorPartItem.Kind.Group.CHEST) {
 						chestChanged = true;
 					}
 				}
-				lastPartContainers[section] = container.isEmpty()
-						? ItemStack.EMPTY : container.copy();
+				lastPartContainers[section] =
+						container.isEmpty() ? ItemStack.EMPTY : container.copy();
 			}
 			if (chestChanged) {
-				ArmorAbilities.sendSnapshot(player);
+				com.mechaniciancombat.ArmorAbilities.sendSnapshot(player);
 			}
 		} finally {
 			syncing = false;
 		}
 	}
 
-	private void loadPartSlots(ItemStack container, int section) {
+	private void loadPartSlots(ItemStack container, int section,
+			net.minecraft.core.RegistryAccess registries) {
 		int start = section * 3;
 		for (int offset = 0; offset < 3; offset++) {
-			ArmorPartItem.Kind kind = ArmorPartItem.Kind.values()[start + offset];
-			ItemStack stored = ArmorUpgradeData.storedPart(container, kind);
+			ArmorPartItem.Kind kind =
+					ArmorPartItem.Kind.values()[start + offset];
+			ItemStack stored = ArmorUpgradeData.storedPart(
+					container, kind, registries);
 			if (stored.isEmpty()) {
-				stored = stackForId(ArmorUpgradeData.partId(container, kind), kind);
+				stored = stackForId(
+						ArmorUpgradeData.partId(container, kind), kind);
 			}
 			partInventory.setItem(start + offset, stored);
 		}
 	}
 
-	private boolean persistPartSlots(ItemStack container, int section) {
+	private boolean persistPartSlots(ItemStack container, int section,
+			net.minecraft.core.RegistryAccess registries) {
 		if (container.isEmpty()) {
 			return false;
 		}
 		boolean changed = false;
 		int start = section * 3;
 		for (int offset = 0; offset < 3; offset++) {
-			ArmorPartItem.Kind kind = ArmorPartItem.Kind.values()[start + offset];
+			ArmorPartItem.Kind kind =
+					ArmorPartItem.Kind.values()[start + offset];
 			ItemStack stack = partInventory.getItem(start + offset);
-			boolean valid = stack.getItem() instanceof ArmorPartItem part && part.kind() == kind;
+			boolean valid = stack.getItem() instanceof ArmorPartItem part
+					&& part.kind() == kind;
 			ItemStack desired = valid ? stack.copyWithCount(1) : ItemStack.EMPTY;
 			String installedId = valid
-					? net.minecraftforge.registries.ForgeRegistries.ITEMS
-							.getKey(stack.getItem()).toString() : "";
-			ItemStack stored = ArmorUpgradeData.storedPart(container, kind);
+					? BuiltInRegistries.ITEM.getKey(stack.getItem()).toString() : "";
+			ItemStack stored = ArmorUpgradeData.storedPart(
+					container, kind, registries);
 			if (stored.isEmpty()) {
-				stored = stackForId(ArmorUpgradeData.partId(container, kind), kind);
+				stored = stackForId(
+						ArmorUpgradeData.partId(container, kind), kind);
 			}
-			boolean same = ItemStack.matches(stored, desired)
-					&& Objects.equals(ArmorUpgradeData.partId(container, kind), installedId);
-			if (!same) {
+			if (!ItemStack.matches(stored, desired)
+					|| !Objects.equals(
+							ArmorUpgradeData.partId(container, kind),
+							installedId)) {
 				changed = true;
-				ArmorUpgradeData.setStoredPart(container, kind, desired);
 			}
+			ArmorUpgradeData.setStoredPart(
+					container, kind, desired, registries);
 		}
 		return changed;
 	}
@@ -190,12 +253,11 @@ public final class ArmorModificationTableScreenHandler extends AbstractContainer
 		if (itemId == null || itemId.isEmpty()) {
 			return ItemStack.EMPTY;
 		}
-		net.minecraft.resources.ResourceLocation id =
-				net.minecraft.resources.ResourceLocation.tryParse(itemId);
+		ResourceLocation id = ResourceLocation.tryParse(itemId);
 		if (id == null) {
 			return ItemStack.EMPTY;
 		}
-		var item = net.minecraftforge.registries.ForgeRegistries.ITEMS.getValue(id);
+		var item = BuiltInRegistries.ITEM.get(id);
 		return item instanceof ArmorPartItem part && part.kind() == kind
 				? new ItemStack(item) : ItemStack.EMPTY;
 	}
@@ -203,7 +265,7 @@ public final class ArmorModificationTableScreenHandler extends AbstractContainer
 	@Override
 	public ItemStack quickMoveStack(Player player, int slotIndex) {
 		if (slotIndex < ARMOR_SLOT_START || slotIndex >= slots.size()
-				|| (slotIndex >= ARMOR_SLOT_START && slotIndex < PART_SLOT_START)) {
+				|| slotIndex < PLAYER_SLOT_START && slotIndex < PART_SLOT_START) {
 			return ItemStack.EMPTY;
 		}
 		Slot slot = slots.get(slotIndex);
@@ -245,6 +307,8 @@ public final class ArmorModificationTableScreenHandler extends AbstractContainer
 
 	@Override
 	public void removed(Player player) {
+		// Persist modules that were inserted immediately before closing. The
+		// slot inventory is only a working copy of data embedded in armor.
 		syncTableState();
 		partInventory.clearContent();
 		super.removed(player);
@@ -252,10 +316,15 @@ public final class ArmorModificationTableScreenHandler extends AbstractContainer
 
 	@Override
 	public boolean stillValid(Player player) {
-		boolean validBlock = player.level().getBlockState(pos)
-				.is(TkGunServer.ARMOR_DRESSING_STATION);
-		return validBlock
-				&& player.distanceToSqr(pos.getX() + 0.5D, pos.getY() + 0.5D,
+		var state = player.level().getBlockState(pos);
+		return com.mechaniciancombat.block.ArmorDressingStationBlock.isStation(state)
+				&& player instanceof ServerPlayer serverPlayer
+				&& com.mechaniciancombat.block.ArmorDressingStationService
+						.isMounted(serverPlayer)
+				&& player.distanceToSqr(
+						pos.getX() + 0.5D,
+						pos.getY() + 0.5D,
 						pos.getZ() + 0.5D) <= 64.0D;
 	}
+
 }

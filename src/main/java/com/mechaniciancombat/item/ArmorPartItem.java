@@ -1,16 +1,14 @@
 package com.mechaniciancombat.item;
 
-import net.minecraft.network.chat.Component;
-import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
-import net.minecraft.world.level.Level;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.entity.EquipmentSlot;
 
-import javax.annotation.Nullable;
 import java.util.List;
 
-/** 可装入 Mechanician 护甲的模块。 */
+/** Installable module for the Mechanician chestplate. */
 public final class ArmorPartItem extends Item {
 	public enum Kind {
 		C1(Group.CHEST),
@@ -56,8 +54,8 @@ public final class ArmorPartItem extends Item {
 
 	private final Kind kind;
 
-	public ArmorPartItem(Kind kind, Properties properties) {
-		super(properties.stacksTo(1));
+	public ArmorPartItem(Kind kind, Properties settings) {
+		super(settings.stacksTo(1));
 		this.kind = kind;
 	}
 
@@ -70,13 +68,16 @@ public final class ArmorPartItem extends Item {
 	}
 
 	@Override
-	public void appendHoverText(ItemStack stack, @Nullable Level level, List<Component> tooltip,
-								TooltipFlag flag) {
-		super.appendHoverText(stack, level, tooltip, flag);
-		tooltip.add(Component.translatable("tooltip.tkgun.armor_part."
-				+ kind.name().toLowerCase(java.util.Locale.ROOT)));
-		if (kind == Kind.C3) {
-			tooltip.add(Component.translatable("tooltip.tkgun.soul_chain.chain"));
+	public void appendHoverText(ItemStack stack, net.minecraft.world.level.Level context,
+							  List<Component> tooltip, TooltipFlag type) {
+		super.appendHoverText(stack, context, tooltip, type);
+		String key = "tooltip.mechaniciancombat.armor_part."
+				+ kind.name().toLowerCase();
+		TooltipDetails.addSlot(tooltip, key);
+		if (kind == Kind.C1 || kind == Kind.C2
+				|| kind == Kind.C3 || kind == Kind.T1
+				|| kind == Kind.F1) {
+			TooltipDetails.addSummary(tooltip, key + ".effect");
 		}
 	}
 }

@@ -48,7 +48,6 @@ public final class CombatBackpackAnimation {
 		return phase(renderingPlayer);
 	}
 
-	/** 导弹舱阶段（叠在背包基础姿态之上）。 */
 	public static void setMissilePhase(int playerId, Phase phase) {
 		if (phase == Phase.MISSILE_AIM || phase == Phase.MISSILE_CD) {
 			MISSILE_PHASES.put(playerId, phase);

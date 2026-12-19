@@ -40,6 +40,11 @@ public final class WarBannerHeldRenderer
         context = ctx;
     }
 
+    public static void clearSession() {
+        activePlayer = null;
+        seconds = 0.0D;
+    }
+
     public static void renderIfActive(AbstractClientPlayer player, float yaw, float tickDelta,
                                       PoseStack poseStack, MultiBufferSource buffers, int light) {
         if (context == null || player.level() == null
@@ -79,7 +84,8 @@ public final class WarBannerHeldRenderer
                                   float red, float green, float blue, float alpha) {
         if (activePlayer != null) {
             WarBannerHeldPose.apply(bone, seconds,
-                    WarBannerSkillClientState.usesGunAnimation(activePlayer.getId()));
+                    WarBannerSkillClientState.usesGunAnimation(activePlayer.getId()),
+                    TkGun.isKineticSword(activePlayer));
             if ("flag_maker".equals(bone.getName())
                     && activePlayer == net.minecraft.client.Minecraft.getInstance().player) {
                 Vector3d world = bone.getWorldPosition();

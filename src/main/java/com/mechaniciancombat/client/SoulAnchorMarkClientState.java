@@ -7,9 +7,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** 瞄准标记与命中彩色描边的客户端镜像。 */
+/** Client mirror for the ready marker and colored anchor-hit glow. */
 public final class SoulAnchorMarkClientState {
-	public record ReadyMark(int ownerEntityId, int targetEntityId, long startedAt, long expiresAt) {
+	public record ReadyMark(int ownerEntityId, int targetEntityId,
+							long startedAt, long expiresAt) {
 	}
 
 	private record GlowMark(int color, long expiresAt) {
@@ -24,13 +25,18 @@ public final class SoulAnchorMarkClientState {
 
 	public static void apply(SoulAnchorStatusPayload payload) {
 		switch (payload.action()) {
-			case SoulAnchorStatusPayload.READY_TARGET -> READY.put(payload.ownerEntityId(),
-					new ReadyMark(payload.ownerEntityId(), payload.targetEntityId(),
+			case SoulAnchorStatusPayload.READY_TARGET ->
+					READY.put(payload.ownerEntityId(), new ReadyMark(
+							payload.ownerEntityId(), payload.targetEntityId(),
 							ticks, ticks + payload.durationTicks()));
-			case SoulAnchorStatusPayload.CLEAR_READY_TARGET -> READY.remove(payload.ownerEntityId());
-			case SoulAnchorStatusPayload.GLOW_TARGET -> GLOW.put(payload.targetEntityId(),
-					new GlowMark(payload.color(), ticks + payload.durationTicks()));
-			case SoulAnchorStatusPayload.CLEAR_GLOW_TARGET -> GLOW.remove(payload.targetEntityId());
+			case SoulAnchorStatusPayload.CLEAR_READY_TARGET ->
+					READY.remove(payload.ownerEntityId());
+			case SoulAnchorStatusPayload.GLOW_TARGET ->
+					GLOW.put(payload.targetEntityId(), new GlowMark(
+							payload.color(),
+							ticks + payload.durationTicks()));
+			case SoulAnchorStatusPayload.CLEAR_GLOW_TARGET ->
+					GLOW.remove(payload.targetEntityId());
 			default -> {
 			}
 		}
@@ -38,8 +44,10 @@ public final class SoulAnchorMarkClientState {
 
 	public static void tick() {
 		ticks++;
-		READY.entrySet().removeIf(entry -> entry.getValue().expiresAt() <= ticks);
-		GLOW.entrySet().removeIf(entry -> entry.getValue().expiresAt() <= ticks);
+		READY.entrySet().removeIf(entry ->
+				entry.getValue().expiresAt() <= ticks);
+		GLOW.entrySet().removeIf(entry ->
+				entry.getValue().expiresAt() <= ticks);
 	}
 
 	public static List<ReadyMark> readyMarks() {
@@ -48,7 +56,8 @@ public final class SoulAnchorMarkClientState {
 
 	public static int glowColor(int entityId) {
 		GlowMark mark = GLOW.get(entityId);
-		return mark == null || mark.expiresAt() <= ticks ? -1 : mark.color();
+		return mark == null || mark.expiresAt() <= ticks
+				? -1 : mark.color();
 	}
 
 	public static void clear() {

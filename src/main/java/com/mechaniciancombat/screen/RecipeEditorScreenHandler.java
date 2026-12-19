@@ -7,20 +7,23 @@ import com.google.gson.JsonObject;
 import com.mechaniciancombat.TkGun;
 import com.mechaniciancombat.item.MechanicianBrewingRecipes;
 import com.mechaniciancombat.net.RecipeEditorActionPayload;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.network.chat.Component;
-import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
-import net.minecraft.world.entity.player.Inventory;
-import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.inventory.Slot;
-import net.minecraft.world.item.ItemStack;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.level.storage.LevelResource;
+import net.minecraft.world.flag.FeatureFlagSet;
 
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -30,8 +33,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Arrays;
 
-/** 可视化合成 / 熔炉 / 酿造配方编辑器。 */
+/** Visual crafting, furnace, and brewing recipe editor. */
 public final class RecipeEditorScreenHandler extends AbstractContainerMenu {
 	public static final int PAGE_CRAFTING = 0;
 	public static final int PAGE_FURNACE = 1;
@@ -48,6 +52,7 @@ public final class RecipeEditorScreenHandler extends AbstractContainerMenu {
 	public static final int EDITOR_SLOT_COUNT = 15;
 	public static final int PLAYER_SLOT_START = EDITOR_SLOT_COUNT;
 	public static final int HOTBAR_SLOT_START = PLAYER_SLOT_START + 27;
+	/** Vanilla crafting-table slot positions. */
 	public static final int GRID_X = 30;
 	public static final int GRID_Y = 17;
 	public static final int RESULT_X = 124;
@@ -66,12 +71,15 @@ public final class RecipeEditorScreenHandler extends AbstractContainerMenu {
 	public static final int PLAYER_Y = 84;
 	public static final int HOTBAR_Y = 142;
 
-	private static final String DATA_PACK_ID = "tkgun_live";
+	private static final String DATA_PACK_ID = "mechaniciancombat_live";
 	private static final String RECIPE_NAMESPACE = "tkgun_custom";
 	private static final int DATA_PACK_FORMAT = 15;
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
-	public static MenuType<RecipeEditorScreenHandler> TYPE;
+	public static final MenuType<RecipeEditorScreenHandler> TYPE =
+			net.minecraftforge.common.extensions.IForgeMenuType.create(
+					(containerId, inventory, data) ->
+							new RecipeEditorScreenHandler(containerId, inventory));
 
 	private final Player owner;
 	private final Container ingredients = new SimpleContainer(GRID_SIZE);
@@ -89,23 +97,33 @@ public final class RecipeEditorScreenHandler extends AbstractContainerMenu {
 		for (int row = 0; row < 3; row++) {
 			for (int column = 0; column < 3; column++) {
 				addSlot(new PageSlot(ingredients, column + row * 3,
-						GRID_X + column * 18, GRID_Y + row * 18, PAGE_CRAFTING));
+						GRID_X + column * 18, GRID_Y + row * 18,
+						PAGE_CRAFTING));
 			}
 		}
-		addSlot(new PageSlot(result, 0, RESULT_X, RESULT_Y, PAGE_CRAFTING));
-		addSlot(new PageSlot(furnaceInput, 0, FURNACE_INPUT_X, FURNACE_INPUT_Y, PAGE_FURNACE));
-		addSlot(new PageSlot(furnaceResult, 0, FURNACE_RESULT_X, FURNACE_RESULT_Y, PAGE_FURNACE));
-		addSlot(new PageSlot(brewingInput, 0, BREWING_INPUT_X, BREWING_INPUT_Y, PAGE_BREWING));
-		addSlot(new PageSlot(brewingReagent, 0, BREWING_REAGENT_X, BREWING_REAGENT_Y, PAGE_BREWING));
-		addSlot(new PageSlot(brewingResult, 0, BREWING_RESULT_X, BREWING_RESULT_Y, PAGE_BREWING));
+		addSlot(new PageSlot(result, 0, RESULT_X, RESULT_Y,
+				PAGE_CRAFTING));
+		addSlot(new PageSlot(furnaceInput, 0, FURNACE_INPUT_X,
+				FURNACE_INPUT_Y, PAGE_FURNACE));
+		addSlot(new PageSlot(furnaceResult, 0, FURNACE_RESULT_X,
+				FURNACE_RESULT_Y, PAGE_FURNACE));
+		addSlot(new PageSlot(brewingInput, 0, BREWING_INPUT_X,
+				BREWING_INPUT_Y, PAGE_BREWING));
+		addSlot(new PageSlot(brewingReagent, 0, BREWING_REAGENT_X,
+				BREWING_REAGENT_Y, PAGE_BREWING));
+		addSlot(new PageSlot(brewingResult, 0, BREWING_RESULT_X,
+				BREWING_RESULT_Y, PAGE_BREWING));
 		for (int row = 0; row < 3; row++) {
 			for (int column = 0; column < 9; column++) {
-				addSlot(new Slot(playerInventory, column + row * 9 + 9,
-						PLAYER_X + column * 18, PLAYER_Y + row * 18));
+				addSlot(new Slot(playerInventory,
+						column + row * 9 + 9,
+						PLAYER_X + column * 18,
+						PLAYER_Y + row * 18));
 			}
 		}
 		for (int column = 0; column < 9; column++) {
-			addSlot(new Slot(playerInventory, column, PLAYER_X + column * 18, HOTBAR_Y));
+			addSlot(new Slot(playerInventory, column,
+					PLAYER_X + column * 18, HOTBAR_Y));
 		}
 	}
 
@@ -114,14 +132,16 @@ public final class RecipeEditorScreenHandler extends AbstractContainerMenu {
 	}
 
 	public void setPage(int page) {
-		this.page = Math.max(PAGE_CRAFTING, Math.min(PAGE_BREWING, page));
+		this.page = Math.max(PAGE_CRAFTING,
+				Math.min(PAGE_BREWING, page));
 	}
 
 	private final class PageSlot extends Slot {
 		private final int slotPage;
 
-		private PageSlot(Container container, int index, int x, int y, int slotPage) {
-			super(container, index, x, y);
+		private PageSlot(Container inventory, int index, int x, int y,
+				int slotPage) {
+			super(inventory, index, x, y);
 			this.slotPage = slotPage;
 		}
 
@@ -129,10 +149,17 @@ public final class RecipeEditorScreenHandler extends AbstractContainerMenu {
 		public boolean isActive() {
 			return page == slotPage;
 		}
+
 	}
 
-	public void handleAction(ServerPlayer player, RecipeEditorActionPayload action) {
-		if (player.containerMenu != this || !player.hasPermissions(2)) {
+	public ItemStack resultTemplate() {
+		return outputForPage(page).getItem(0);
+	}
+
+	public void handleAction(ServerPlayer player,
+			RecipeEditorActionPayload action) {
+		if (player.containerMenu != this
+				|| !player.hasPermissions(2)) {
 			return;
 		}
 		setPage(action.page());
@@ -144,17 +171,19 @@ public final class RecipeEditorScreenHandler extends AbstractContainerMenu {
 			return;
 		}
 		try {
-			boolean delete = action.action() == RecipeEditorActionPayload.ACTION_DELETE;
+			boolean delete =
+					action.action() == RecipeEditorActionPayload.ACTION_DELETE;
 			String recipeId = normalizeRecipeId(action.recipeId());
 			if (recipeId.isEmpty() && !delete) {
 				recipeId = defaultRecipeId();
 			}
 			if (recipeId.isEmpty()) {
-				player.sendSystemMessage(Component.translatable(
-						"message.tkgun.recipe_editor.invalid_id"));
+				player.displayClientMessage(Component.translatable(
+						"message.mechaniciancombat.recipe_editor.invalid_id"), false);
 				return;
 			}
-			Path root = server.getWorldPath(LevelResource.DATAPACK_DIR).resolve(DATA_PACK_ID);
+			Path root = server.getWorldPath(LevelResource.DATAPACK_DIR)
+					.resolve(DATA_PACK_ID);
 			Path recipeDir = recipeDirectory(root, page);
 			Files.createDirectories(recipeDir);
 			Path target = recipeDir.resolve(recipeId + ".json").normalize();
@@ -168,59 +197,52 @@ public final class RecipeEditorScreenHandler extends AbstractContainerMenu {
 					MechanicianBrewingRecipes.reload(server);
 				}
 				enableAndReload(server);
-				player.sendSystemMessage(Component.translatable(
-						"message.tkgun.recipe_editor.deleted", RECIPE_NAMESPACE + ":" + recipeId));
+				player.displayClientMessage(Component.translatable(
+						"message.mechaniciancombat.recipe_editor.deleted",
+						RECIPE_NAMESPACE + ":" + recipeId), false);
 				return;
 			}
 
 			JsonObject recipe = page == PAGE_BREWING
 					? buildBrewingRecipe()
-					: buildRecipe(page, action.shaped(), action.experience(), action.cookingTime());
+					: buildRecipe(page, action.shaped(),
+							action.experience(), action.cookingTime());
 			if (recipe == null) {
-				player.sendSystemMessage(Component.translatable(
-						"message.tkgun.recipe_editor.invalid_recipe"));
+				player.displayClientMessage(Component.translatable(
+						"message.mechaniciancombat.recipe_editor.invalid_recipe"),
+						false);
 				return;
 			}
-			applyRecipe(server, page, recipeId, recipe);
-			player.sendSystemMessage(Component.translatable(
-					"message.tkgun.recipe_editor.saved", RECIPE_NAMESPACE + ":" + recipeId));
-			TkGun.LOGGER.info("[tkgun] Visual recipe saved: {}:{}", RECIPE_NAMESPACE, recipeId);
+			writePackMetadata(root);
+			if (Files.isRegularFile(target)) {
+				Path backup = root.resolve("backups")
+						.resolve(recipeId + ".json");
+				Files.createDirectories(backup.getParent());
+				Files.copy(target, backup,
+						StandardCopyOption.REPLACE_EXISTING);
+			}
+			Files.writeString(target, GSON.toJson(recipe),
+					StandardCharsets.UTF_8);
+			if (page == PAGE_BREWING) {
+				MechanicianBrewingRecipes.reload(server);
+			}
+			enableAndReload(server);
+			player.displayClientMessage(Component.translatable(
+					"message.mechaniciancombat.recipe_editor.saved",
+					RECIPE_NAMESPACE + ":" + recipeId), false);
+			TkGun.LOGGER.info("[mechaniciancombat] Visual recipe saved: {}:{}",
+					RECIPE_NAMESPACE, recipeId);
 		} catch (Throwable error) {
-			TkGun.LOGGER.error("[tkgun] Recipe editor save failed", error);
-			player.sendSystemMessage(Component.translatable(
-					"message.tkgun.recipe_editor.failed", String.valueOf(error.getMessage())));
+			TkGun.LOGGER.error("[mechaniciancombat] Recipe editor save failed",
+					error);
+			player.displayClientMessage(Component.translatable(
+					"message.mechaniciancombat.recipe_editor.failed",
+					String.valueOf(error.getMessage())), false);
 		}
 	}
 
-	/**
-	 * 写盘并热重载数据包。与权限无关，便于 GameTest / 服务端自检直接调用。
-	 */
-	public static void applyRecipe(MinecraftServer server, int page,
-								   String recipeId, JsonObject recipe) throws Exception {
-		if (server == null || recipe == null) {
-			throw new IllegalArgumentException("missing server or recipe");
-		}
-		Path root = server.getWorldPath(LevelResource.DATAPACK_DIR).resolve(DATA_PACK_ID);
-		Path recipeDir = recipeDirectory(root, page);
-		Files.createDirectories(recipeDir);
-		Path target = recipeDir.resolve(recipeId + ".json").normalize();
-		if (!target.startsWith(recipeDir.normalize())) {
-			throw new IllegalArgumentException("Invalid recipe path");
-		}
-		writePackMetadata(root);
-		if (Files.isRegularFile(target)) {
-			Path backup = root.resolve("backups").resolve(recipeId + ".json");
-			Files.createDirectories(backup.getParent());
-			Files.copy(target, backup, StandardCopyOption.REPLACE_EXISTING);
-		}
-		Files.writeString(target, GSON.toJson(recipe), StandardCharsets.UTF_8);
-		if (page == PAGE_BREWING) {
-			MechanicianBrewingRecipes.reload(server);
-		}
-		enableAndReload(server);
-	}
-
-	private JsonObject buildRecipe(int page, boolean shaped, float experience, int cookingTime) {
+	private JsonObject buildRecipe(int page, boolean shaped,
+			float experience, int cookingTime) {
 		ItemStack output = outputForPage(page).getItem(0);
 		if (output.isEmpty()) {
 			return null;
@@ -239,12 +261,15 @@ public final class RecipeEditorScreenHandler extends AbstractContainerMenu {
 			recipe.addProperty("category", "misc");
 			recipe.add("ingredient", ingredient(input));
 			recipe.add("result", resultJson);
-			recipe.addProperty("experience", Math.max(0.0F, experience));
-			recipe.addProperty("cookingtime", Math.max(1, cookingTime));
+			recipe.addProperty("experience",
+					Math.max(0.0F, experience));
+			recipe.addProperty("cookingtime",
+					Math.max(1, cookingTime));
 			return recipe;
 		}
 		recipe.addProperty("type", shaped
-				? "minecraft:crafting_shaped" : "minecraft:crafting_shapeless");
+				? "minecraft:crafting_shaped"
+				: "minecraft:crafting_shapeless");
 		recipe.addProperty("category", "misc");
 		if (shaped) {
 			if (!buildShaped(recipe)) {
@@ -282,8 +307,8 @@ public final class RecipeEditorScreenHandler extends AbstractContainerMenu {
 				BuiltInRegistries.ITEM.getKey(reagent.getItem()).toString());
 		recipe.addProperty("output_item",
 				BuiltInRegistries.ITEM.getKey(output.getItem()).toString());
-		recipe.addProperty("output_count",
-				Math.max(1, Math.min(output.getMaxStackSize(), output.getCount())));
+		recipe.addProperty("output_count", Math.max(1,
+				Math.min(output.getMaxStackSize(), output.getCount())));
 		return recipe;
 	}
 
@@ -349,10 +374,10 @@ public final class RecipeEditorScreenHandler extends AbstractContainerMenu {
 		return ingredient;
 	}
 
-	/** 1.20.1 配方 result 只接受 item/count/nbt，不序列化完整组件。 */
 	private JsonObject serializeStack(ItemStack stack) {
 		JsonObject json = new JsonObject();
-		json.addProperty("item", BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
+		json.addProperty("item",
+				BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
 		json.addProperty("count", Math.max(1, stack.getCount()));
 		if (stack.getTag() != null && !stack.getTag().isEmpty()) {
 			json.addProperty("nbt", stack.getTag().toString());
@@ -389,7 +414,8 @@ public final class RecipeEditorScreenHandler extends AbstractContainerMenu {
 		Files.createDirectories(root);
 		JsonObject pack = new JsonObject();
 		pack.addProperty("pack_format", DATA_PACK_FORMAT);
-		pack.addProperty("description", "MechanicianCombat visual recipe editor");
+		pack.addProperty("description",
+				"MechanicianCombat visual recipe editor");
 		JsonObject metadata = new JsonObject();
 		metadata.add("pack", pack);
 		Files.writeString(root.resolve("pack.mcmeta"), GSON.toJson(metadata),
@@ -406,7 +432,9 @@ public final class RecipeEditorScreenHandler extends AbstractContainerMenu {
 		}
 		repository.setSelected(ids);
 		server.reloadResources(repository.getSelectedIds()).exceptionally(error -> {
-			TkGun.LOGGER.error("[tkgun] Failed to reload visual recipe data pack", error);
+			TkGun.LOGGER.error(
+					"[mechaniciancombat] Failed to reload visual recipe data pack",
+					error);
 			return null;
 		});
 	}
@@ -428,7 +456,8 @@ public final class RecipeEditorScreenHandler extends AbstractContainerMenu {
 		} else if (slotIndex < HOTBAR_SLOT_START) {
 			moved = moveItemStackTo(original, HOTBAR_SLOT_START, slots.size(), true);
 		} else {
-			moved = moveItemStackTo(original, PLAYER_SLOT_START, HOTBAR_SLOT_START, true);
+			moved = moveItemStackTo(original, PLAYER_SLOT_START,
+					HOTBAR_SLOT_START, true);
 		}
 		if (!moved) {
 			return ItemStack.EMPTY;
@@ -453,9 +482,10 @@ public final class RecipeEditorScreenHandler extends AbstractContainerMenu {
 				player.getInventory().placeItemBackInInventory(stack);
 			}
 		}
-		for (Container container : new Container[]{
-				result, furnaceInput, furnaceResult, brewingInput, brewingReagent, brewingResult}) {
-			ItemStack stack = container.removeItemNoUpdate(0);
+		for (Container inventory : new Container[]{
+				result, furnaceInput, furnaceResult, brewingInput,
+				brewingReagent, brewingResult}) {
+			ItemStack stack = inventory.removeItemNoUpdate(0);
 			if (!stack.isEmpty()) {
 				player.getInventory().placeItemBackInInventory(stack);
 			}
@@ -471,4 +501,13 @@ public final class RecipeEditorScreenHandler extends AbstractContainerMenu {
 	public MenuType<?> getType() {
 		return TYPE;
 	}
+
+	public static net.minecraft.world.MenuProvider createFactory() {
+		return new net.minecraft.world.SimpleMenuProvider(
+				(containerId, inventory, player) ->
+						new RecipeEditorScreenHandler(containerId, inventory),
+				Component.translatable(
+						"screen.mechaniciancombat.recipe_editor"));
+	}
+
 }

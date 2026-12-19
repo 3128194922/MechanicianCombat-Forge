@@ -13,18 +13,22 @@ import net.minecraft.core.NonNullList;
 
 /** 绑定在枪械 ItemStack 上的 8 格弹仓与当前选中槽。 */
 public final class GunAmmoData {
-	public static final int SIZE = AmmoRingRules.SIZE;
-	private static final String ROOT = "tkgun_ammo";
+	public static final int SIZE = 8;
+	private static final String ROOT = "mechaniciancombat_ammo";
 	private static final String SELECTED = "Selected";
-	private static final String MAG = "tkgun_mag";
-	private static final String MAG_AMMO = "tkgun_mag_ammo";
-	private static final String MAG_VERSION = "tkgun_mag_version";
-	private static final String MAG_TEMPLATE = "tkgun_mag_template";
+	private static final String MAG = "mechaniciancombat_mag";
+	private static final String MAG_AMMO = "mechaniciancombat_mag_ammo";
+	private static final String MAG_VERSION = "mechaniciancombat_mag_version";
 
 	public static ItemStack heldGun(Player player) {
+		if (player == null) {
+			return ItemStack.EMPTY;
+		}
+		if (TkGun.isHeavyGunActive(player)) {
+			return player.getOffhandItem();
+		}
 		ItemStack stack = player.getMainHandItem();
-		// 动能剑是剑：没有弹仓、没有弹药环。
-		return TkGun.usesAmmoRing(stack) ? stack : ItemStack.EMPTY;
+		return TkGun.isMeleeWeapon(stack) ? stack : ItemStack.EMPTY;
 	}
 
 	private static net.minecraft.core.RegistryAccess lookup(Player player) {
@@ -40,7 +44,7 @@ public final class GunAmmoData {
 
 	public static int selected(ItemStack gun) {
 		CompoundTag root = StackNbt.copy(gun).getCompound(ROOT);
-		return AmmoRingRules.normalizeSelected(root.getByte(SELECTED));
+		return Math.floorMod(root.getByte(SELECTED), SIZE);
 	}
 
 	/** 枪械是否已经保存过弹匣状态（用于区分新枪与“故意打空”的旧枪）。 */
@@ -67,29 +71,10 @@ public final class GunAmmoData {
 	/** 把腰射弹匣的“已打掉发数 + 弹种”写回枪械 NBT，跨存档保留。 */
 	public static void saveMagazine(ItemStack gun, int mag, String ammoId) {
 		StackNbt.update(gun, custom -> {
-			if (!java.util.Objects.equals(custom.getString(MAG_AMMO), ammoId)) custom.remove(MAG_TEMPLATE);
 			custom.putInt(MAG, Math.max(0, mag));
 			custom.putString(MAG_AMMO, ammoId == null ? "" : ammoId);
 			custom.putInt(MAG_VERSION, 2);
 		});
-	}
-
-	public static void saveMagazine(ItemStack gun, int mag, String ammoId, ItemStack template) {
-		saveMagazine(gun, mag, ammoId);
-		StackNbt.update(gun, custom -> {
-			if (template == null || template.isEmpty() || !stackMatches(template, ammoId)) {
-				custom.remove(MAG_TEMPLATE);
-			} else {
-				custom.put(MAG_TEMPLATE, template.copyWithCount(1).save(new CompoundTag()));
-			}
-		});
-	}
-
-	public static ItemStack savedMagazineTemplate(ItemStack gun, String ammoId) {
-		CompoundTag custom = StackNbt.copy(gun);
-		if (!custom.contains(MAG_TEMPLATE, net.minecraft.nbt.Tag.TAG_COMPOUND)) return ItemStack.EMPTY;
-		ItemStack template = ItemStack.of(custom.getCompound(MAG_TEMPLATE));
-		return stackMatches(template, ammoId) && AmmoItems.isAmmo(template) ? template.copyWithCount(1) : ItemStack.EMPTY;
 	}
 
 	public static ItemStack selectedAmmo(Player player) {
@@ -147,21 +132,53 @@ public final class GunAmmoData {
 		if (gun.isEmpty()) {
 			return 0;
 		}
-		if (!AmmoRingRules.isValidDirection(direction)) {
-			return selected(gun);
-		}
 		net.minecraft.core.RegistryAccess lookup = lookup(player);
 		NonNullList<ItemStack> items = read(gun, lookup);
-		int selected = AmmoRingRules.nextSelected(selected(gun), direction);
+		int selected = Math.floorMod(selected(gun) + direction, SIZE);
 		save(gun, items, selected, lookup);
 		player.getInventory().setChanged();
 		if (player.containerMenu instanceof AmmoStorageScreenHandler handler) {
 			handler.setSelectedSlot(selected);
 		}
 		ItemStack ammo = items.get(selected);
-		player.displayClientMessage(Component.translatable("text.tkgun.current_ammo",
-				ammo.isEmpty() ? Component.translatable("text.tkgun.empty") : ammo.getHoverName()), true);
+		player.displayClientMessage(Component.translatable("text.mechaniciancombat.current_ammo",
+				ammo.isEmpty() ? Component.translatable("text.mechaniciancombat.empty") : ammo.getHoverName()), true);
 		return selected;
+	}
+
+	/** Selects an explicit ring slot directly (used by the hold-F ammo wheel). */
+	public static int selectSlot(Player player, int slot) {
+		ItemStack gun = heldGun(player);
+		if (gun.isEmpty()) {
+			return 0;
+		}
+		net.minecraft.core.RegistryAccess lookup = lookup(player);
+		NonNullList<ItemStack> items = read(gun, lookup);
+		int selected = Math.floorMod(slot, SIZE);
+		save(gun, items, selected, lookup);
+		player.getInventory().setChanged();
+		if (player.containerMenu instanceof AmmoStorageScreenHandler handler) {
+			handler.setSelectedSlot(selected);
+		}
+		ItemStack ammo = items.get(selected);
+		player.displayClientMessage(Component.translatable("text.mechaniciancombat.current_ammo",
+				ammo.isEmpty() ? Component.translatable("text.mechaniciancombat.empty") : ammo.getHoverName()), true);
+		return selected;
+	}
+
+	/** Counts total rounds matching {@code ammoId} across all 8 ring slots. */
+	public static int countAmmo(Player player, String ammoId) {
+		ItemStack gun = heldGun(player);
+		if (gun.isEmpty() || ammoId == null || ammoId.isEmpty()) {
+			return 0;
+		}
+		int total = 0;
+		for (ItemStack stack : read(gun, lookup(player))) {
+			if (stackMatches(stack, ammoId)) {
+				total += stack.getCount();
+			}
+		}
+		return total;
 	}
 
 	/** Selects the current stack of an ammo type while preserving the ring contents. */
@@ -193,9 +210,6 @@ public final class GunAmmoData {
 
 	/** 从当前选中槽消耗弹药。 */
 	public static boolean consume(Player player, int amount) {
-		if (!AmmoRingRules.isValidConsumeAmount(amount)) {
-			return false;
-		}
 		ItemStack gun = heldGun(player);
 		if (gun.isEmpty()) {
 			return false;
@@ -205,8 +219,8 @@ public final class GunAmmoData {
 		int selected = selected(gun);
 		ItemStack ammo = items.get(selected);
 		if (ammo.isEmpty() || ammo.getCount() < amount || !AmmoItems.isAmmo(ammo)) {
-			player.displayClientMessage(Component.translatable("text.tkgun.current_ammo",
-					Component.translatable("text.tkgun.empty")), true);
+			player.displayClientMessage(Component.translatable("text.mechaniciancombat.current_ammo",
+					Component.translatable("text.mechaniciancombat.empty")), true);
 			return false;
 		}
 		ammo.shrink(amount);
@@ -224,8 +238,7 @@ public final class GunAmmoData {
 	 */
 	public static boolean consumeExpected(Player player, String expectedId, int amount) {
 		ItemStack gun = heldGun(player);
-		if (gun.isEmpty() || !AmmoRingRules.isValidConsumeAmount(amount)
-				|| expectedId == null || expectedId.isEmpty()) {
+		if (gun.isEmpty() || amount <= 0 || expectedId == null || expectedId.isEmpty()) {
 			return false;
 		}
 		net.minecraft.core.RegistryAccess lookup = lookup(player);
@@ -263,17 +276,6 @@ public final class GunAmmoData {
 		save(gun, items, newSelected, lookup);
 		player.getInventory().setChanged();
 		return true;
-	}
-
-	/** Number of rounds of the selected type across all ammunition slots. */
-	public static int countExpected(Player player, String expectedId) {
-		ItemStack gun = heldGun(player);
-		if (gun.isEmpty() || expectedId == null || expectedId.isEmpty()) return 0;
-		int total = 0;
-		for (ItemStack stack : read(gun, lookup(player))) {
-			if (stackMatches(stack, expectedId)) total += stack.getCount();
-		}
-		return total;
 	}
 
 	private static int consumeFrom(NonNullList<ItemStack> items, int slot, String expectedId,
@@ -413,7 +415,7 @@ public final class GunAmmoData {
 
 		@Override
 		public ItemStack removeItemNoUpdate(int slot) {
-			ItemStack stack = ContainerHelper.takeItem(items, slot);
+			ItemStack stack = ContainerHelper.removeItem(items, slot, 64);
 			if (!stack.isEmpty()) {
 				setChanged();
 			}
@@ -450,30 +452,5 @@ public final class GunAmmoData {
 	}
 
 	private GunAmmoData() {
-	}
-}
-
-/** Pure rules for the fixed-size weapon ammunition ring. */
-final class AmmoRingRules {
-	static final int SIZE = 8;
-
-	static int normalizeSelected(int selected) {
-		return Math.floorMod(selected, SIZE);
-	}
-
-	static boolean isValidDirection(int direction) {
-		return direction == -1 || direction == 1;
-	}
-
-	static boolean isValidConsumeAmount(int amount) {
-		return amount > 0;
-	}
-
-	static int nextSelected(int selected, int direction) {
-		int normalized = normalizeSelected(selected);
-		return isValidDirection(direction) ? Math.floorMod(normalized + direction, SIZE) : normalized;
-	}
-
-	private AmmoRingRules() {
 	}
 }

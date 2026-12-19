@@ -17,18 +17,26 @@ public final class FirstPersonPropGatingContract {
 		requireCall("src/main/java/com/mechaniciancombat/client/CombatPropFirstPersonRenderer.java",
 				"renderTurret", "turretActivated",
 				"turret first-person prop must be gated by turretActivated()");
-		requireCall("src/main/java/com/mechaniciancombat/client/WarBannerFirstPersonMixin.java",
-				"tkgun$renderWarBannerFpa", "WarBannerSkillClientState.isActive",
+		requireCall("src/main/java/com/mechaniciancombat/client/CombatPropFirstPersonRenderer.java",
+				"renderHunterAnchor", "HunterSpearSkillClientState.isActive",
+				"hunter anchor first-person prop must be gated by skill activity");
+		requireCall("src/main/java/com/mechaniciancombat/mixin/WarBannerFirstPersonMixin.java",
+				"mechaniciancombat$renderWarBannerFpa", "WarBannerSkillClientState.isActive",
 				"war banner first-person must be gated by skill activity");
 		requireCall("src/main/java/com/mechaniciancombat/mixin/CombatPropFirstPersonMixin.java",
-				"tkgun$renderHunterAnchorFpa", "HunterSpearSkillClientState.isActive",
-				"hunter spear first-person must be gated by deploy activity");
+				"mechaniciancombat$renderCombatPropFpa",
+				"SoulAnchorSkillClientState.firstPersonActive",
+				"soul anchor first-person must be gated by skill phase");
 		requireCall("src/main/java/com/mechaniciancombat/mixin/SoulAnchorFirstPersonMixin.java",
-				"tkgun$renderSoulAnchorFpa", "firstPersonActive",
+				"mechaniciancombat$renderSoulAnchorFpa", "firstPersonActive",
 				"soul anchor first-person must be gated by skill phase");
 		requireCall("src/main/java/com/mechaniciancombat/mixin/KineticSwordFirstPersonMixin.java",
-				"tkgun$renderKineticSwordFpa", "isKineticSword",
-				"kinetic sword first-person must be gated by the held item");
+				"mechaniciancombat$renderKineticSwordFpa", "TkGun.isBasicCombatWeapon",
+				"combat weapon first-person must be gated by the held item");
+		requireCall("src/main/java/com/mechaniciancombat/mixin/KineticSwordFirstPersonMixin.java",
+				"mechaniciancombat$renderKineticSwordFpa",
+				"CombatBackpackClientState.turretActivated",
+				"combined weapon first-person path must keep the turret gate");
 		System.out.println("FirstPersonPropGatingContract: every first-person prop is gated");
 	}
 

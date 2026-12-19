@@ -34,12 +34,24 @@ public final class WarBannerAssetContract {
                 null, new String[]{"flag_skill"});
 
         // 施法音效时间表里的每个 key 都必须能在关键帧映射里查到。
-        for (String key : TkGun.WAR_BANNER_SOUND_KEYS) {
+        String[] warBannerSoundKeys;
+        int[] warBannerSoundTicks;
+        try {
+            var keys = com.mechaniciancombat.TkGunServer.class.getDeclaredField("WAR_BANNER_SOUND_KEYS");
+            keys.setAccessible(true);
+            warBannerSoundKeys = (String[]) keys.get(null);
+            var ticks = com.mechaniciancombat.TkGunServer.class.getDeclaredField("WAR_BANNER_SOUND_TICKS");
+            ticks.setAccessible(true);
+            warBannerSoundTicks = (int[]) ticks.get(null);
+        } catch (ReflectiveOperationException error) {
+            throw new AssertionError("cannot read war banner sound schedule", error);
+        }
+        for (String key : warBannerSoundKeys) {
             if (!TkGun.KEYFRAME_SOUNDS.containsKey(key)) {
                 throw new AssertionError("war banner sound not mapped: " + key);
             }
         }
-        if (TkGun.WAR_BANNER_SOUND_TICKS.length != TkGun.WAR_BANNER_SOUND_KEYS.length) {
+        if (warBannerSoundTicks.length != warBannerSoundKeys.length) {
             throw new AssertionError("war banner sound ticks/keys length mismatch");
         }
 

@@ -1,5 +1,7 @@
 package com.mechaniciancombat.client.rig;
 
+import com.mechaniciancombat.TkGun;
+import com.mechaniciancombat.client.HelmetClientState;
 import net.minecraft.client.renderer.RenderType;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -33,7 +35,7 @@ import software.bernie.geckolib.renderer.layer.GeoRenderLayer;
  * </ul>
  *
  * <p>贴图和第一层共用（就是玩家皮肤本身），所以直接往当前那一层（参数里的 `type` / `buffer`）里画，
- * 不需要新建 RenderLayer。想关掉：启动参数 {@code -Dtkgun.skinlayer=false}。
+ * 不需要新建 RenderLayer。想关掉：启动参数 {@code -Dmechaniciancombat.skinlayer=false}。
  *
  * <p>已知限制：作者的几何是**宽手臂**（4x12x4），slim（Alex）皮肤的袖子层会稍微错位 —— 和第一层一样。
  */
@@ -46,10 +48,8 @@ public class BowgunSkinLayer extends GeoRenderLayer<BowgunRig> {
 			"leg_right", new float[]{0.0F, 16.0F, 0.25F}, // right pant
 			"arm_left", new float[]{16.0F, 0.0F, 0.25F},  // left sleeve
 			"leg_left", new float[]{-16.0F, 0.0F, 0.25F}); // left pant
-	/** 皮肤是 64x64（UV 归一化分母）。 */
-	private static final float TEX = 64.0F;
 	private static final boolean ENABLED =
-			!"false".equalsIgnoreCase(System.getProperty("tkgun.skinlayer", "true"));
+			!"false".equalsIgnoreCase(System.getProperty("mechaniciancombat.skinlayer", "true"));
 
 	public BowgunSkinLayer(GeoRenderer<BowgunRig> renderer) {
 		super(renderer);
@@ -68,72 +68,55 @@ public class BowgunSkinLayer extends GeoRenderLayer<BowgunRig> {
 			return;
 		}
 		// 头部已经戴了装备（默认是原版头盔）时不要再叠第二层皮肤，否则头发/帽子会从头盔里穿出来。
-		if ("head".equals(bone.getName()) && hasHeadEquipment()) {
+		if ("head".equals(bone.getName()) && shouldHideHeadLayer()) {
 			return;
 		}
 		float[] spec = LAYER2.get(bone.getName());
 		if (spec == null) {
 			return;
 		}
-		float du = spec[0] / TEX;
-		float dv = spec[1] / TEX;
+		var definition = TkGun.definition(animatable.player());
+		float du = spec[0] / definition.textureWidth();
+		float dv = spec[1] / definition.textureHeight();
 		float inflate = spec[2] / 16.0F;          // 像素 → 格
 		for (GeoCube cube : bone.getCubes()) {
-			// 整体沿 XYZ 三轴扩张并平移 UV。共用的棱边顶点会得到相同坐标，
-			// 避免逐面沿法线移动造成相邻面分离、露出间隙。
-			this.renderer.renderCube(poseStack, shiftAndInflate(cube, du, dv, inflate), buffer,
+			// 位置/朝向/尺寸/pivot 全部沿用原方块，只改 UV 和"外扩"——
+			// 于是它永远跟着第一层一起动（同一份骨骼姿态），不需要重新烘焙任何东西。
+			this.renderer.renderCube(poseStack, shift(cube, du, dv, inflate), buffer,
 					packedLight, packedOverlay, 1.0F, 1.0F, 1.0F, 1.0F);
 		}
 	}
 
-	private boolean hasHeadEquipment() {
+	private boolean shouldHideHeadLayer() {
 		if (!(this.renderer instanceof BowgunRigRenderer rig)) {
 			return false;
 		}
-		return rig.getCurrentEntity() != null
-				&& !rig.getCurrentEntity().getItemBySlot(EquipmentSlot.HEAD).isEmpty();
+		LivingEntity living = rig.getCurrentEntity();
+		if (living == null) {
+			return false;
+		}
+		return !living.getItemBySlot(EquipmentSlot.HEAD).isEmpty()
+				|| HelmetClientState.shouldHideHair(living);
 	}
 
-	/** 复制一份方块：UV 整体平移 (du,dv)，包围盒每个轴向外扩 {@code inflate}（格）。 */
-	private static GeoCube shiftAndInflate(GeoCube cube, float du, float dv, float inflate) {
+	/** 复制一份方块：UV 整体平移 (du,dv)，顶点沿面法线外扩 {@code inflate}（格）。 */
+	private static GeoCube shift(GeoCube cube, float du, float dv, float inflate) {
 		GeoQuad[] quads = cube.quads();
-		float minX = Float.POSITIVE_INFINITY;
-		float minY = Float.POSITIVE_INFINITY;
-		float minZ = Float.POSITIVE_INFINITY;
-		float maxX = Float.NEGATIVE_INFINITY;
-		float maxY = Float.NEGATIVE_INFINITY;
-		float maxZ = Float.NEGATIVE_INFINITY;
-		for (GeoQuad quad : quads) {
-			if (quad == null) {
-				continue;
-			}
-			for (GeoVertex vertex : quad.vertices()) {
-				Vector3f p = vertex.position();
-				minX = Math.min(minX, p.x());
-				minY = Math.min(minY, p.y());
-				minZ = Math.min(minZ, p.z());
-				maxX = Math.max(maxX, p.x());
-				maxY = Math.max(maxY, p.y());
-				maxZ = Math.max(maxZ, p.z());
-			}
-		}
-		float centerX = (minX + maxX) * 0.5F;
-		float centerY = (minY + maxY) * 0.5F;
-		float centerZ = (minZ + maxZ) * 0.5F;
 		GeoQuad[] out = new GeoQuad[quads.length];
 		for (int i = 0; i < quads.length; i++) {
 			GeoQuad quad = quads[i];
 			if (quad == null) {
 				continue;   // ⚠️ 没写 UV 的面就是 null（airflow 层踩过：不判空直接 NPE 崩渲染线程）
 			}
+			Vector3f normal = new Vector3f(quad.normal());
+			if (normal.lengthSquared() > 1.0E-8F) {
+				normal.normalize();
+			}
 			GeoVertex[] vs = quad.vertices();
 			GeoVertex[] nv = new GeoVertex[vs.length];
 			for (int j = 0; j < vs.length; j++) {
 				GeoVertex v = vs[j];
-				Vector3f p = new Vector3f(v.position());
-				p.x = p.x < centerX ? p.x - inflate : p.x + inflate;
-				p.y = p.y < centerY ? p.y - inflate : p.y + inflate;
-				p.z = p.z < centerZ ? p.z - inflate : p.z + inflate;
+				Vector3f p = new Vector3f(v.position()).fma(inflate, normal);   // p + inflate * normal
 				nv[j] = new GeoVertex(p, v.texU() + du, v.texV() + dv);
 			}
 			out[i] = new GeoQuad(nv, quad.normal(), quad.direction());

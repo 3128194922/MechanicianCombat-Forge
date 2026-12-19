@@ -114,7 +114,7 @@ tasks.named('compileJava').configure {
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
-    options.compilerArgs += ['-Xmaxerrs', '1000']
+    options.compilerArgs += ['-Xmaxerrs', '5000']
 }
 
 tasks.named('processResources', ProcessResources).configure {

@@ -2,13 +2,16 @@ package com.mechaniciancombat.client.rig;
 
 import com.mechaniciancombat.TkGun;
 import com.mechaniciancombat.client.GunClientState;
-import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.renderer.LightTexture;
-import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.RenderType;
-import net.minecraft.core.Direction;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import net.minecraft.client.renderer.MultiBufferSource;
+import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.core.Direction;
+import org.joml.Vector3f;
 import software.bernie.geckolib.cache.object.GeoBone;
 import software.bernie.geckolib.cache.object.GeoCube;
 import software.bernie.geckolib.cache.object.GeoQuad;
@@ -16,32 +19,96 @@ import software.bernie.geckolib.cache.object.GeoVertex;
 import software.bernie.geckolib.renderer.GeoRenderer;
 import software.bernie.geckolib.renderer.layer.GeoRenderLayer;
 
-/** Fortress effect planes use their own 160px atlas, while the gun uses a 64px atlas. */
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Renders the mortar {@code fire_skill} muzzle-blast bones ({@code step_1..4})
+ * from {@code bowgun_effects.png} using the same additive shadowless
+ * {@link RenderLayer#getEyes} treatment as regular gun {@code fire}.
+ */
 public final class BowgunEffectSkillLayer extends GeoRenderLayer<BowgunRig> {
-    private static final ResourceLocation TEXTURE = TkGun.id("textures/entity/bowgun_effects.png");
-    public BowgunEffectSkillLayer(GeoRenderer<BowgunRig> renderer) { super(renderer); }
-    public static boolean isEffect(String name) { return name.equals("step_1") || name.equals("step_2") || name.equals("step_3") || name.equals("step_4"); }
-    @Override public void renderForBone(PoseStack pose, BowgunRig animation, GeoBone bone, RenderType type,
-            MultiBufferSource buffers, VertexConsumer buffer, float partial, int light, int overlay) {
-        var player = BowgunRig.CURRENT_PLAYER;
-        var state = player == null ? null : GunClientState.get(player.getId());
-        if (!isEffect(bone.getName()) || state == null || !state.active() || state.state != TkGun.State.FORTRESS_SKILL_HIT) return;
-        VertexConsumer effect = buffers.getBuffer(RenderType.entityTranslucentEmissive(TEXTURE, false));
-        for (GeoCube cube : bone.getCubes()) {
-            pose.pushPose();
-            renderer.renderCube(pose, rescale(cube), effect, LightTexture.FULL_BRIGHT, overlay, 1,1,1,1);
-            pose.popPose();
-        }
-    }
-    private static GeoCube rescale(GeoCube cube) {
-        GeoQuad[] source = cube.quads(), result = new GeoQuad[source.length];
-        boolean flat = Math.abs(cube.size().z) < 1.0E-4D;
-        for (int i=0; i<source.length; i++) {
-            GeoQuad q=source[i]; if (q==null || flat && q.direction()!=Direction.SOUTH) continue;
-            GeoVertex[] vertices=q.vertices(), scaled=new GeoVertex[vertices.length];
-            for (int j=0; j<vertices.length; j++) scaled[j]=vertices[j].withUVs(vertices[j].texU()*.4F, vertices[j].texV()*.4F);
-            result[i]=new GeoQuad(scaled,q.normal(),q.direction());
-        }
-        return new GeoCube(result,cube.pivot(),cube.rotation(),cube.size(),cube.inflate(),cube.mirror());
-    }
+	private static final ResourceLocation TEXTURE =
+			new ResourceLocation("tkgun", "textures/entity/bowgun_effects.png");
+	private static final float SOURCE_ATLAS_SCALE = 64.0F / 160.0F;
+
+	public BowgunEffectSkillLayer(GeoRenderer<BowgunRig> renderer) {
+		super(renderer);
+	}
+
+	public static boolean isSkillEffectBone(String name) {
+		return "step_1".equals(name) || "step_2".equals(name)
+				|| "step_3".equals(name) || "step_4".equals(name);
+	}
+
+	@Override
+	public void renderForBone(PoseStack poseStack, BowgunRig animatable, GeoBone bone,
+							  RenderType type, MultiBufferSource bufferSource,
+							  VertexConsumer buffer, float partialTick, int packedLight,
+							  int packedOverlay) {
+		if (!isSkillEffectBone(bone.getName()) || bone.getCubes().isEmpty()
+				|| !isMortarFireActive()) {
+			return;
+		}
+		if (Math.abs(bone.getScaleX()) < 1.0E-4F
+				|| Math.abs(bone.getScaleY()) < 1.0E-4F
+				|| Math.abs(bone.getScaleZ()) < 1.0E-4F) {
+			return;
+		}
+		// Match regular gun muzzle fire in BowgunGunLayer: additive eyes layer,
+		// full-bright with no directional shading.
+		RenderType effectLayer = RenderType.eyes(TEXTURE);
+		VertexConsumer effectBuffer = bufferSource.getBuffer(effectLayer);
+		for (GeoCube cube : bone.getCubes()) {
+			poseStack.pushPose();
+			this.renderer.renderCube(poseStack, rescaleUv(cube), effectBuffer,
+					LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY,
+					1.0F, 1.0F, 1.0F, 1.0F);
+			poseStack.popPose();
+		}
+	}
+
+	private boolean isMortarFireActive() {
+		if (!(this.renderer instanceof BowgunRigRenderer rig)) {
+			return false;
+		}
+		Entity entity = rig.getCurrentEntity();
+		GunClientState.Entry entry =
+				entity == null ? null : GunClientState.get(entity.getId());
+		return entry != null && entry.active()
+				&& entry.state == TkGun.State.MORTAR_FIRE;
+	}
+
+	private static GeoCube rescaleUv(GeoCube cube) {
+		GeoQuad[] source = cube.quads();
+		boolean flatPlane = Math.abs(cube.size().z) < 1.0E-4;
+		List<GeoQuad> quads = new ArrayList<>(source.length + 1);
+		for (GeoQuad quad : source) {
+			if (quad == null) {
+				continue;
+			}
+			if (flatPlane && quad.direction() != Direction.SOUTH) {
+				continue;
+			}
+			GeoVertex[] vertices = quad.vertices();
+			GeoVertex[] rescaled = new GeoVertex[vertices.length];
+			for (int j = 0; j < vertices.length; j++) {
+				GeoVertex vertex = vertices[j];
+				rescaled[j] = vertex.withUVs(
+						vertex.texU() * SOURCE_ATLAS_SCALE,
+						vertex.texV() * SOURCE_ATLAS_SCALE);
+			}
+			quads.add(new GeoQuad(rescaled, quad.normal(), quad.direction()));
+			if (flatPlane && rescaled.length == 4) {
+				// Emit back face so single-plane blast rings stay visible from behind with getEyes culling.
+				GeoVertex[] reversed = new GeoVertex[]{
+						rescaled[3], rescaled[2], rescaled[1], rescaled[0]
+				};
+				Vector3f invNormal = new Vector3f(quad.normal()).negate();
+				quads.add(new GeoQuad(reversed, invNormal, Direction.NORTH));
+			}
+		}
+		return new GeoCube(quads.toArray(GeoQuad[]::new), cube.pivot(),
+				cube.rotation(), cube.size(), cube.inflate(), cube.mirror());
+	}
 }

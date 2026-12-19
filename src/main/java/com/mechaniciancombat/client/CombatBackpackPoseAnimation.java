@@ -5,10 +5,11 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mechaniciancombat.TkGun;
 import com.mechaniciancombat.item.CombatBackpackAnimation;
+import com.mechaniciancombat.item.ProfessionBackpackVisual;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.ResourceLocation;
-import software.bernie.geckolib.cache.object.GeoBone;
 import software.bernie.geckolib.core.state.BoneSnapshot;
+import software.bernie.geckolib.cache.object.GeoBone;
 
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
@@ -17,54 +18,57 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * 背包手绘状态的小型确定性采样器。
+ * Small deterministic sampler for the jump backpack's hand-drawn states.
  *
- * <p>配件渲染器会被多个渲染层手动调用；直接写骨骼可以避开"物品动画管理器 tick 归属"
- * 在本地玩家/远端玩家共用同一个渲染器时不稳定的问题。
+ * <p>The accessory renderer is invoked manually by several rendering layers.
+ * Driving these bones directly avoids depending on the item animation manager's
+ * tick ownership, which is not stable when the same accessory renderer is used
+ * for the local and remote players.</p>
  */
 public final class CombatBackpackPoseAnimation {
-	private static final ResourceLocation RESOURCE =
-			TkGun.id("animations/entity/combat_backpack.animation.json");
-	private static final ResourceLocation JUMP_COOLDOWN_RESOURCE =
-			TkGun.id("animations/entity/jump_backpack_states.animation.json");
-	private static Map<String, Clip> clips;
+	private static final Map<ResourceLocation, Map<String, Clip>> CLIPS_BY_VARIANT =
+			new HashMap<>();
 
 	public static void clearCache() {
-		clips = null;
+		CLIPS_BY_VARIANT.clear();
 	}
 
 	public static String clipName(CombatBackpackAnimation.Phase phase) {
 		return clipName(phase, false);
 	}
 
-	public static String clipName(CombatBackpackAnimation.Phase phase, boolean jumpThruster) {
-		if (jumpThruster && (phase == CombatBackpackAnimation.Phase.CD
-				|| phase == CombatBackpackAnimation.Phase.READY)) {
-			return "jump_cooldown";
+	public static String clipName(CombatBackpackAnimation.Phase phase,
+			boolean jumpThruster) {
+		if (jumpThruster) {
+			return switch (phase) {
+				case READY_TO_FLY, FLYING -> "jump_fly";
+				case CLOSE, CD, READY -> "jump_cd";
+				case MAINTENANCE -> "Maintenance";
+				case MISSILE_AIM -> "misslie_aim";
+				case MISSILE_CD -> "misslie_CD";
+				default -> "jump_cd";
+			};
 		}
 		return switch (phase) {
 			case AIM -> "aim";
 			case CD -> "CD";
 			case READY -> "ready";
 			case MAINTENANCE -> "Maintenance";
-			case READY_TO_FLY -> "ready_to_fly";
-			case FLYING -> "flying";
-			case CLOSE -> "close";
+			case READY_TO_FLY, FLYING -> "jump_fly";
+			case CLOSE -> "jump_cd";
 			case MISSILE_AIM -> "misslie_aim";
 			case MISSILE_CD -> "misslie_CD";
-			case BANNER_READY -> "war_banner_ready";
-			case BANNER_AIM -> "war_banner_aim";
-			case BANNER_CD -> "war_banner_cd";
+			// The replacement War Banner backpack is a static model with no
+			// open/close or active backpack animation.
+			case BANNER_READY, BANNER_AIM, BANNER_CD -> null;
 			default -> null;
 		};
 	}
 
-	public static void apply(GeoBone bone, CombatBackpackAnimation.Phase phase, double seconds) {
-		apply(bone, phase, seconds, false);
-	}
-
-	public static void apply(GeoBone bone, CombatBackpackAnimation.Phase phase,
-							 double seconds, boolean jumpThruster) {
+	public static void apply(GeoBone bone,
+			ProfessionBackpackVisual.AssetSpec spec,
+			CombatBackpackAnimation.Phase phase,
+			double seconds, boolean jumpThruster) {
 		BoneSnapshot initial = bone.getInitialSnapshot();
 		if (initial != null) {
 			bone.setPosX(initial.getOffsetX());
@@ -77,49 +81,31 @@ public final class CombatBackpackPoseAnimation {
 			bone.setScaleY(initial.getScaleY());
 			bone.setScaleZ(initial.getScaleZ());
 		}
+
+		if (spec == null || spec.staticModel()) {
+			return;
+		}
 		String name = clipName(phase, jumpThruster);
 		if (name == null) {
 			return;
 		}
-		Clip clip = clips().get(name);
+		Clip clip = clipsFor(spec).get(name);
 		BoneChannels channels = clip == null ? null : clip.bones().get(bone.getName());
 		if (channels == null) {
 			return;
 		}
-		applyChannels(bone, initial, channels, seconds);
-	}
-
-	/** 在背包当前基础姿态之上叠加导弹舱动作。 */
-	public static void applyMissileOverlay(GeoBone bone, CombatBackpackAnimation.Phase phase,
-										   double seconds) {
-		if (phase != CombatBackpackAnimation.Phase.MISSILE_AIM
-				&& phase != CombatBackpackAnimation.Phase.MISSILE_CD) {
-			return;
-		}
-		if (!"missile_left".equals(bone.getName()) && !"missile_right".equals(bone.getName())) {
-			return;
-		}
-		Clip clip = clips().get(clipName(phase));
-		BoneChannels channels = clip == null ? null : clip.bones().get(bone.getName());
-		if (channels == null) {
-			return;
-		}
-		applyChannels(bone, bone.getInitialSnapshot(), channels, seconds);
-	}
-
-	private static void applyChannels(GeoBone bone, BoneSnapshot initial,
-									  BoneChannels channels, double seconds) {
 		Vec3 rotation = sample(channels.rotation(), seconds);
 		Vec3 position = sample(channels.position(), seconds);
 		Vec3 scale = sample(channels.scale(), seconds);
+		// Standard Bedrock/GeckoLib convention across all backpack clips:
+		// negate X/Y rotation into GeckoLib radians (keep Z); keep position X
+		// un-negated because RenderUtil.translateMatrixToBone applies -posX/16.
 		if (rotation != null) {
-			// GeckoLib 的骨骼旋转是"绑定姿势 + 增量"且以弧度存储；作者 JSON 是角度。
-			// 直接写角度会让 45° 变成 45 弧度。
 			float baseX = initial == null ? 0.0F : initial.getRotX();
 			float baseY = initial == null ? 0.0F : initial.getRotY();
 			float baseZ = initial == null ? 0.0F : initial.getRotZ();
-			bone.setRotX(baseX + (float) Math.toRadians(rotation.x()));
-			bone.setRotY(baseY + (float) Math.toRadians(rotation.y()));
+			bone.setRotX(baseX - (float) Math.toRadians(rotation.x()));
+			bone.setRotY(baseY - (float) Math.toRadians(rotation.y()));
 			bone.setRotZ(baseZ + (float) Math.toRadians(rotation.z()));
 		}
 		if (position != null) {
@@ -134,31 +120,85 @@ public final class CombatBackpackPoseAnimation {
 		}
 	}
 
-	private static Map<String, Clip> clips() {
-		if (clips != null) {
-			return clips;
+	/** Applies missile-bay motion on top of the backpack's current base pose. */
+	public static void applyMissileOverlay(GeoBone bone,
+			ProfessionBackpackVisual.AssetSpec spec,
+			CombatBackpackAnimation.Phase phase, double seconds) {
+		if (spec == null || spec.staticModel()) {
+			return;
+		}
+		if (phase != CombatBackpackAnimation.Phase.MISSILE_AIM
+				&& phase != CombatBackpackAnimation.Phase.MISSILE_CD) {
+			return;
+		}
+		if (!"missile_left".equals(bone.getName())
+				&& !"missile_right".equals(bone.getName())) {
+			return;
+		}
+		Clip clip = clipsFor(spec).get(clipName(phase));
+		BoneChannels channels =
+				clip == null ? null : clip.bones().get(bone.getName());
+		if (channels == null) {
+			return;
+		}
+		BoneSnapshot initial = bone.getInitialSnapshot();
+		Vec3 rotation = sample(channels.rotation(), seconds);
+		Vec3 position = sample(channels.position(), seconds);
+		Vec3 scale = sample(channels.scale(), seconds);
+		if (rotation != null) {
+			float baseX = initial == null ? 0.0F : initial.getRotX();
+			float baseY = initial == null ? 0.0F : initial.getRotY();
+			float baseZ = initial == null ? 0.0F : initial.getRotZ();
+			bone.setRotX(baseX - (float) Math.toRadians(rotation.x()));
+			bone.setRotY(baseY - (float) Math.toRadians(rotation.y()));
+			bone.setRotZ(baseZ + (float) Math.toRadians(rotation.z()));
+		}
+		if (position != null) {
+			bone.setPosX(position.x());
+			bone.setPosY(position.y());
+			bone.setPosZ(position.z());
+		}
+		if (scale != null) {
+			bone.setScaleX(scale.x());
+			bone.setScaleY(scale.y());
+			bone.setScaleZ(scale.z());
+		}
+	}
+
+	private static Map<String, Clip> clipsFor(
+			ProfessionBackpackVisual.AssetSpec spec) {
+		Map<String, Clip> cached = CLIPS_BY_VARIANT.get(spec.variantKey());
+		if (cached != null) {
+			return cached;
 		}
 		Map<String, Clip> loaded = new HashMap<>();
 		Minecraft client = Minecraft.getInstance();
 		try {
-			loadClips(client, loaded, RESOURCE);
-			loadClips(client, loaded, JUMP_COOLDOWN_RESOURCE);
+			loadClips(client, loaded, spec.animationLocation());
+			for (ResourceLocation extra : spec.extraAnimationLocations()) {
+				loadClips(client, loaded, extra);
+			}
 		} catch (Exception exception) {
-			TkGun.LOGGER.error("[tkgun] 读取背包状态动画失败 {}", RESOURCE, exception);
+			TkGun.LOGGER.error(
+					"[mechaniciancombat] Failed to load backpack state animation {} for variant {}",
+					spec.animationLocation(), spec.variantKey(), exception);
 		}
-		clips = Map.copyOf(loaded);
-		return clips;
+		Map<String, Clip> frozen = Map.copyOf(loaded);
+		CLIPS_BY_VARIANT.put(spec.variantKey(), frozen);
+		return frozen;
 	}
 
 	private static void loadClips(Minecraft client, Map<String, Clip> loaded,
-								  ResourceLocation resourceId) throws Exception {
-		var resource = client.getResourceManager().getResource(resourceId).orElseThrow();
+			ResourceLocation resourceId) throws Exception {
+		var resource = client.getResourceManager().getResource(resourceId)
+				.orElseThrow();
 		try (var stream = resource.open();
 			 var reader = new InputStreamReader(stream, StandardCharsets.UTF_8)) {
 			JsonObject animations = JsonParser.parseReader(reader)
 					.getAsJsonObject().getAsJsonObject("animations");
 			for (Map.Entry<String, JsonElement> animation : animations.entrySet()) {
-				JsonObject bones = animation.getValue().getAsJsonObject().getAsJsonObject("bones");
+				JsonObject bones = animation.getValue().getAsJsonObject()
+						.getAsJsonObject("bones");
 				Map<String, BoneChannels> parsed = new HashMap<>();
 				if (bones != null) {
 					for (Map.Entry<String, JsonElement> bone : bones.entrySet()) {
@@ -176,10 +216,21 @@ public final class CombatBackpackPoseAnimation {
 
 	private static TreeMap<Double, Vec3> channel(JsonObject bone, String name) {
 		JsonElement source = bone.get(name);
-		if (source == null || !source.isJsonObject()) {
+		if (source == null) {
 			return null;
 		}
 		TreeMap<Double, Vec3> frames = new TreeMap<>();
+		if (source.isJsonArray()) {
+			Vec3 constant = vector(source);
+			if (constant != null) {
+				frames.put(0.0D, constant);
+				return frames;
+			}
+			return null;
+		}
+		if (!source.isJsonObject()) {
+			return null;
+		}
 		JsonObject sourceObject = source.getAsJsonObject();
 		if (sourceObject.has("vector")) {
 			Vec3 constant = vector(sourceObject.get("vector"));
@@ -202,7 +253,8 @@ public final class CombatBackpackPoseAnimation {
 	}
 
 	private static Vec3 vector(JsonElement value) {
-		if (value == null || !value.isJsonArray() || value.getAsJsonArray().size() != 3) {
+		if (value == null || !value.isJsonArray()
+				|| value.getAsJsonArray().size() != 3) {
 			return null;
 		}
 		return new Vec3(value.getAsJsonArray().get(0).getAsFloat(),
@@ -243,8 +295,8 @@ public final class CombatBackpackPoseAnimation {
 	}
 
 	private record BoneChannels(TreeMap<Double, Vec3> rotation,
-								TreeMap<Double, Vec3> position,
-								TreeMap<Double, Vec3> scale) {
+			TreeMap<Double, Vec3> position,
+			TreeMap<Double, Vec3> scale) {
 	}
 
 	private record Vec3(float x, float y, float z) {

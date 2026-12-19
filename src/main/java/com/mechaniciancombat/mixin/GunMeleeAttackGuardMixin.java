@@ -9,11 +9,17 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Gun attack input is handled by the server-authoritative weapon controller. */
-@Mixin(MultiPlayerGameMode.class)
+/**
+ * Gun attacks are server-authoritative. The intermediary target keeps this safe
+ * for the offline build, which does not ship a Mixin refMap.
+ */
+@Mixin(value = MultiPlayerGameMode.class, priority = 900)
 public abstract class GunMeleeAttackGuardMixin {
-    @Inject(method = "attack(Lnet/minecraft/world/entity/player/Player;Lnet/minecraft/world/entity/Entity;)V", at = @At("HEAD"), cancellable = true)
-    private void tkgun$suppressVanillaAttack(Player player, Entity target, CallbackInfo ci) {
-        if (TkGun.holdingGun(player)) ci.cancel();
-    }
+	@Inject(method = "attack(Lnet/minecraft/world/entity/player/Player;Lnet/minecraft/world/entity/Entity;)V",
+			at = @At("HEAD"), cancellable = true)
+	private void mechaniciancombat$suppressNativeAttack(Player player, Entity target, CallbackInfo ci) {
+		if (TkGun.holdingGun(player)) {
+			ci.cancel();
+		}
+	}
 }

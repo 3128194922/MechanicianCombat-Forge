@@ -6,8 +6,9 @@ import net.minecraft.client.renderer.RenderType;
 import net.minecraft.resources.ResourceLocation;
 import software.bernie.geckolib.model.GeoModel;
 
-/** 仅第一人称技能动画使用的相机空间战旗模型。 */
-public final class WarBannerFpaGeoModel extends GeoModel<WarBannerFpaItem> {
+/** Camera-space banner model used only by the first-person skill animation. */
+public final class WarBannerFpaGeoModel
+		extends GeoModel<WarBannerFpaItem> {
 	private static final ResourceLocation MODEL =
 			TkGun.id("geo/entity/war_banner_fpa.geo.json");
 	private static final ResourceLocation TEXTURE =
@@ -31,7 +32,8 @@ public final class WarBannerFpaGeoModel extends GeoModel<WarBannerFpaItem> {
 	}
 
 	@Override
-	public RenderType getRenderType(WarBannerFpaItem animatable, ResourceLocation texture) {
+	public RenderType getRenderType(WarBannerFpaItem animatable,
+			ResourceLocation texture) {
 		return RenderType.entityCutoutNoCull(texture);
 	}
 }

@@ -1,199 +1,231 @@
 package com.mechaniciancombat.client;
 
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import com.mechaniciancombat.TkGun;
 import dev.kosmx.playerAnim.api.TransformType;
+import dev.kosmx.playerAnim.api.firstPerson.FirstPersonConfiguration;
+import dev.kosmx.playerAnim.api.firstPerson.FirstPersonMode;
 import dev.kosmx.playerAnim.api.layered.IAnimation;
+import dev.kosmx.playerAnim.api.layered.KeyframeAnimationPlayer;
+import dev.kosmx.playerAnim.api.layered.ModifierLayer;
+import dev.kosmx.playerAnim.core.data.KeyframeAnimation;
 import dev.kosmx.playerAnim.core.util.Vec3f;
 import dev.kosmx.playerAnim.minecraftApi.PlayerAnimationAccess;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.resources.ResourceLocation;
 
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
-import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
-import java.util.TreeMap;
+import java.util.Set;
 import java.util.UUID;
+import java.util.WeakHashMap;
 
-/**
- * 跳跃推进器的玩家空中动作（作者 `jump` / `falling` 翻页动画）。
- *
- * <p>整套身体通道都由这里输出；持枪时上层会清掉本层，交回枪械 rig。
- */
-public final class JumpBackpackPlayerAnimation implements IAnimation {
-    private static final int LAYER_PRIORITY = 24;
-    private static final ResourceLocation JUMP_CLIP =
-            TkGun.id("player_animations/jump_backpack_jump.json");
-    private static final ResourceLocation FALLING_CLIP =
-            TkGun.id("player_animations/jump_backpack_falling.json");
-    private static final Map<Integer, JumpBackpackPlayerAnimation> LAYERS = new HashMap<>();
-    private static final Map<ResourceLocation, Map<String, BoneChannels>> CACHE = new HashMap<>();
-    private static final Map<UUID, Integer> PHASE = new HashMap<>();
+/** Native PlayerAnimator playback for the player jump backpack poses. */
+public final class JumpBackpackPlayerAnimation {
+	private static final int LAYER_PRIORITY = 25;
+	private static final ResourceLocation JUMP_ANIMATION =
+			TkGun.id("backpack_air_jump");
+	private static final ResourceLocation FALLING_ANIMATION =
+			TkGun.id("backpack_air_falling");
+	/**
+	 * Keyed by concrete player entity instance so a newly respawned client
+	 * player never inherits a stale layer or active-clip entry from its
+	 * previous (dead) entity sharing the same UUID.
+	 */
+	private static final Map<AbstractClientPlayer, ModifierLayer<IAnimation>> LAYERS =
+			new WeakHashMap<>();
+	private static final Map<AbstractClientPlayer, ResourceLocation> ACTIVE =
+			new WeakHashMap<>();
 
-    private final AbstractClientPlayer player;
+	public static void register() {
+		PlayerAnimationAccess.REGISTER_ANIMATION_EVENT.register((player, stack) -> {
+			ModifierLayer<IAnimation> layer = new ModifierLayer<>();
+			stack.addAnimLayer(LAYER_PRIORITY, layer);
+			LAYERS.put(player, layer);
+			ACTIVE.remove(player);
+		});
+	}
 
-    private JumpBackpackPlayerAnimation(AbstractClientPlayer player) {
-        this.player = player;
-    }
+	public static void apply(AbstractClientPlayer player,
+			JumpBackpackClientState.Phase phase) {
+		if (player == null) {
+			return;
+		}
+		if (!player.isAlive()) {
+			clear(player);
+			return;
+		}
+		ResourceLocation clip = switch (phase) {
+			case READY_TO_FLY, FLYING ->
+					JumpBackpackClientState.isFlyingBackward(player.getId())
+							? FALLING_ANIMATION : JUMP_ANIMATION;
+			case FALLING, HOVERING -> FALLING_ANIMATION;
+			default -> null;
+		};
+		if (clip == null) {
+			if (ACTIVE.remove(player) != null) {
+				PlayerAnimationTransitions.clear(
+						LAYERS.get(player),
+						PlayerAnimationTransitions.QUICK_TICKS);
+			}
+			return;
+		}
+		if (clip.equals(ACTIVE.get(player))) {
+			return;
+		}
+		ModifierLayer<IAnimation> layer = layerFor(player);
+		if (layer == null) {
+			TkGun.LOGGER.warn("[mechaniciancombat] PlayerAnimator layer unavailable for {}", player.getUUID());
+			return;
+		}
+		KeyframeAnimation data = PlayerAnimationCompat.get(clip);
+		if (data == null) {
+			TkGun.LOGGER.warn("[mechaniciancombat] Missing PlayerAnimator animation {}", clip);
+			return;
+		}
+		PlayerAnimationTransitions.play(layer,
+				new HoldAnimation(player.getId(), clip,
+						new KeyframeAnimationPlayer(data)),
+				PlayerAnimationTransitions.QUICK_TICKS);
+		ACTIVE.put(player, clip);
+		TkGun.LOGGER.info("[mechaniciancombat] PlayerAnimator play {} for {}", clip, player.getUUID());
+	}
 
-    public static void register() {
-        PlayerAnimationAccess.REGISTER_ANIMATION_EVENT.register((player, stack) -> {
-            JumpBackpackPlayerAnimation animation = new JumpBackpackPlayerAnimation(player);
-            stack.addAnimLayer(LAYER_PRIORITY, animation);
-            LAYERS.put(player.getId(), animation);
-        });
-    }
+	private static ModifierLayer<IAnimation> layerFor(
+			AbstractClientPlayer player) {
+		ModifierLayer<IAnimation> layer = LAYERS.get(player);
+		if (layer != null) {
+			return layer;
+		}
+		try {
+			layer = new ModifierLayer<>();
+			PlayerAnimationAccess.getPlayerAnimLayer(player)
+					.addAnimLayer(LAYER_PRIORITY, layer);
+			LAYERS.put(player, layer);
+			return layer;
+		} catch (RuntimeException exception) {
+			return null;
+		}
+	}
 
-    public static void apply(AbstractClientPlayer player, JumpBackpackClientState.Phase phase) {
-        if (phase == JumpBackpackClientState.Phase.READY_TO_FLY
-                || phase == JumpBackpackClientState.Phase.FLYING) {
-            PHASE.put(player.getUUID(), 1);
-        } else if (phase == JumpBackpackClientState.Phase.FALLING) {
-            PHASE.put(player.getUUID(), 2);
-        } else {
-            PHASE.remove(player.getUUID());
-        }
-    }
+	public static void clear(AbstractClientPlayer player) {
+		if (player == null) {
+			return;
+		}
+		ModifierLayer<IAnimation> layer = LAYERS.get(player);
+		if (ACTIVE.remove(player) != null) {
+			PlayerAnimationTransitions.clear(
+					layer, PlayerAnimationTransitions.QUICK_TICKS);
+		}
+	}
 
-    public static void clear(UUID uuid) {
-        PHASE.remove(uuid);
-    }
+	public static void clear(UUID uuid) {
+		if (uuid == null) {
+			return;
+		}
+		for (Map.Entry<AbstractClientPlayer, ModifierLayer<IAnimation>> entry
+				: new HashSet<>(LAYERS.entrySet())) {
+			AbstractClientPlayer player = entry.getKey();
+			if (player != null && uuid.equals(player.getUUID())
+					&& ACTIVE.remove(player) != null) {
+				PlayerAnimationTransitions.clear(
+						entry.getValue(), PlayerAnimationTransitions.QUICK_TICKS);
+			}
+		}
+	}
 
-    public static void clearAll() {
-        PHASE.clear();
-        CACHE.clear();
-    }
+	public static void clearAll() {
+		// Only stop active animations without dropping LAYERS: on respawn,
+		// REGISTER_ANIMATION_EVENT runs on the new ClientPlayerEntity before
+		// TkGunClient's world-change clearSessionState runs, so clearing LAYERS
+		// would discard the newly registered layer. WeakHashMap reclaims old
+		// player instances automatically.
+		for (ModifierLayer<IAnimation> layer : LAYERS.values()) {
+			if (layer != null) {
+				layer.setAnimation(null);
+			}
+		}
+		ACTIVE.clear();
+	}
 
-    @Override
-    public boolean isActive() {
-        return player != null && player.isAlive() && PHASE.containsKey(player.getUUID());
-    }
+	/**
+	 * Keeps the final authored frame active after a one-shot clip reaches its
+	 * end. PlayerAnimator's normal one-shot player deactivates at that point.
+	 */
+	private static final class HoldAnimation implements IAnimation {
+		private final int playerId;
+		private final ResourceLocation clip;
+		private final KeyframeAnimationPlayer animation;
+		private final Set<String> loggedParts = new HashSet<>();
+		private boolean running = true;
+		private int ageTicks;
 
-    @Override
-    public Vec3f get3DTransform(String part, TransformType type, float tickDelta, Vec3f fallback) {
-        if (!isActive()) {
-            return fallback;
-        }
-        int mode = PHASE.getOrDefault(player.getUUID(), 0);
-        if (mode == 0) {
-            return fallback;
-        }
-        ResourceLocation clip = mode == 2 ? FALLING_CLIP : JUMP_CLIP;
-        String bone = switch (part) {
-            case "torso" -> "torso";
-            case "head" -> "head";
-            case "rightArm" -> "rightArm";
-            case "leftArm" -> "leftArm";
-            case "rightLeg" -> "rightLeg";
-            case "leftLeg" -> "leftLeg";
-            default -> null;
-        };
-        if (bone == null) {
-            return fallback;
-        }
-        BoneChannels channels = channels(clip).get(bone);
-        if (channels == null) {
-            return fallback;
-        }
-        double seconds = Math.min(mode == 2 ? 0.15D : 0.25D,
-                player.tickCount / 20.0D % 1.0D);
-        if (type == TransformType.ROTATION) {
-            Vec3 rotation = sample(channels.rotation(), seconds);
-            return rotation == null ? fallback
-                    : new Vec3f((float) Math.toRadians(rotation.x()),
-                    (float) Math.toRadians(rotation.y()),
-                    (float) Math.toRadians(rotation.z()));
-        }
-        if (type == TransformType.POSITION) {
-            Vec3 position = sample(channels.position(), seconds);
-            return position == null ? fallback : new Vec3f(position.x(), position.y(), position.z());
-        }
-        return fallback;
-    }
+		private HoldAnimation(int playerId, ResourceLocation clip,
+				KeyframeAnimationPlayer animation) {
+			this.playerId = playerId;
+			this.clip = clip;
+			this.animation = animation;
+		}
 
-    @Override
-    public void setupAnim(float tickDelta) {
-    }
+		@Override
+		public void tick() {
+			if (running && animation.isActive()) {
+				animation.tick();
+				ageTicks++;
+			} else {
+				running = false;
+			}
+		}
 
-    private static Map<String, BoneChannels> channels(ResourceLocation clip) {
-        Map<String, BoneChannels> cached = CACHE.get(clip);
-        if (cached != null) {
-            return cached;
-        }
-        Map<String, BoneChannels> loaded = new HashMap<>();
-        try (var resource = Minecraft.getInstance().getResourceManager().getResource(clip)
-                .orElseThrow().open();
-             var reader = new InputStreamReader(resource, StandardCharsets.UTF_8)) {
-            JsonObject animations = JsonParser.parseReader(reader).getAsJsonObject()
-                    .getAsJsonObject("animations");
-            for (String name : animations.keySet()) {
-                JsonObject bones = animations.getAsJsonObject(name).getAsJsonObject("bones");
-                if (bones == null) continue;
-                for (String boneName : bones.keySet()) {
-                    JsonObject bone = bones.getAsJsonObject(boneName);
-                    loaded.put(boneName, new BoneChannels(
-                            channel(bone.get("rotation")),
-                            channel(bone.get("position"))));
-                }
-            }
-        } catch (Exception exception) {
-            TkGun.LOGGER.error("[tkgun] 跳跃推进器动作读取失败：{}", clip, exception);
-        }
-        CACHE.put(clip, Map.copyOf(loaded));
-        return CACHE.get(clip);
-    }
+		@Override
+		public boolean isActive() {
+			return true;
+		}
 
-    private static TreeMap<Double, Vec3> channel(JsonElement source) {
-        if (source == null || !source.isJsonObject()) {
-            return null;
-        }
-        TreeMap<Double, Vec3> frames = new TreeMap<>();
-        for (var frame : source.getAsJsonObject().entrySet()) {
-            JsonElement value = frame.getValue();
-            if (value.isJsonObject()) {
-                JsonObject object = value.getAsJsonObject();
-                if (object.has("post")) value = object.get("post");
-                else if (object.has("vector")) value = object.get("vector");
-            }
-            Vec3 vector = vector(value);
-            if (vector != null) frames.put(Double.parseDouble(frame.getKey()), vector);
-        }
-        return frames.isEmpty() ? null : frames;
-    }
+		@Override
+		public Vec3f get3DTransform(String part, TransformType type,
+				float tickDelta, Vec3f fallback) {
+			Vec3f value = animation.get3DTransform(part, type, tickDelta, fallback);
+			if ("body".equals(part) && type == TransformType.ROTATION) {
+				float pitchOffset = JumpBackpackClientState.bodyPitchTiltRad(playerId);
+				float rollOffset = JumpBackpackClientState.bodyRollTiltRad(playerId);
+				if (Math.abs(pitchOffset) > 1.0E-4F || Math.abs(rollOffset) > 1.0E-4F) {
+					value = new Vec3f(
+							value.getX() + pitchOffset,
+							value.getY(),
+							value.getZ() + rollOffset);
+				}
+			}
+			String diagnosticPart = part + ":" + type + ":" + ageTicks;
+			if (Set.of("body", "torso", "leftArm", "rightArm",
+					"head", "leftLeg", "rightLeg").contains(part)
+					&& (ageTicks == 0 || ageTicks == 3 || ageTicks == 5)
+					&& loggedParts.add(diagnosticPart)) {
+				TkGun.LOGGER.info(
+						"[mechaniciancombat] jump pose transform clip={} tick={} part={} type={} "
+								+ "fallback=({},{},{}) result=({},{},{})",
+						clip, ageTicks, part, type,
+						fallback.getX(), fallback.getY(), fallback.getZ(),
+						value.getX(), value.getY(), value.getZ());
+			}
+			return value;
+		}
 
-    private static Vec3 vector(JsonElement value) {
-        if (value == null || !value.isJsonArray() || value.getAsJsonArray().size() != 3) {
-            return null;
-        }
-        return new Vec3(value.getAsJsonArray().get(0).getAsFloat(),
-                value.getAsJsonArray().get(1).getAsFloat(),
-                value.getAsJsonArray().get(2).getAsFloat());
-    }
+		@Override
+		public void setupAnim(float tickDelta) {
+			animation.setupAnim(tickDelta);
+		}
 
-    private static Vec3 sample(TreeMap<Double, Vec3> frames, double seconds) {
-        if (frames == null || frames.isEmpty()) return null;
-        var first = frames.firstEntry();
-        var last = frames.lastEntry();
-        if (seconds <= first.getKey()) return first.getValue();
-        if (seconds >= last.getKey()) return last.getValue();
-        var before = frames.floorEntry(seconds);
-        var after = frames.ceilingEntry(seconds);
-        double span = after.getKey() - before.getKey();
-        float t = span <= 1.0E-8D ? 1.0F : (float) ((seconds - before.getKey()) / span);
-        Vec3 a = before.getValue();
-        Vec3 b = after.getValue();
-        return new Vec3(a.x() + (b.x() - a.x()) * t,
-                a.y() + (b.y() - a.y()) * t,
-                a.z() + (b.z() - a.z()) * t);
-    }
+		@Override
+		public FirstPersonMode getFirstPersonMode(float tickDelta) {
+			return animation.getFirstPersonMode(tickDelta);
+		}
 
-    private record BoneChannels(TreeMap<Double, Vec3> rotation, TreeMap<Double, Vec3> position) {
-    }
+		@Override
+		public FirstPersonConfiguration getFirstPersonConfiguration(float tickDelta) {
+			return animation.getFirstPersonConfiguration(tickDelta);
+		}
+	}
 
-    private record Vec3(float x, float y, float z) {
-    }
+	private JumpBackpackPlayerAnimation() {
+	}
 }

@@ -1,13 +1,11 @@
 package com.mechaniciancombat.client.rig;
 
-import com.google.gson.JsonElement;
-import com.google.gson.JsonParser;
 import com.mechaniciancombat.TkGun;
 import com.mechaniciancombat.client.GunClientState;
 import net.minecraft.client.Minecraft;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.resources.ResourceLocation;
 import software.bernie.geckolib.cache.object.GeoBone;
 
 import java.io.InputStreamReader;
@@ -16,11 +14,12 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.TreeMap;
 
-/** 雷锤阶梯特效面的独立时钟采样。 */
+/** Independent-clock sampling for Thunder Hammer stepped effect planes. */
 public final class ThunderHammerEffect {
 	private static final ResourceLocation ANIMATION =
 			TkGun.id("animations/entity/thunder_hammer_rig.animation.json");
-	private static final Map<String, Map<String, BoneChannels>> CACHE = new HashMap<>();
+	private static final Map<String, Map<String, BoneChannels>> CACHE =
+			new HashMap<>();
 	private static final Vec3 ZERO = new Vec3(0.0F, 0.0F, 0.0F);
 	private static final Vec3 ONE = new Vec3(1.0F, 1.0F, 1.0F);
 
@@ -29,43 +28,51 @@ public final class ThunderHammerEffect {
 				|| name != null && name.matches("effect_step_[1-5]");
 	}
 
-	public static void apply(GeoBone bone, Entity entity, String animation, float partialTick) {
+	public static void apply(GeoBone bone, Entity entity, String animation,
+			float partialTick) {
 		if (!isEffectBone(bone.getName())) {
 			return;
 		}
-		GunClientState.Entry entry = entity == null ? null : GunClientState.get(entity.getId());
-		if (!(entity instanceof Player player) || !TkGun.isThunderHammer(player)
+		GunClientState.Entry entry = entity == null ? null
+				: GunClientState.get(entity.getId());
+		if (!(entity instanceof Player player)
+				|| !TkGun.isThunderHammer(player)
 				|| entry == null || entry.state != TkGun.State.MELEE
 				|| entry.meleeReturning || animation == null) {
 			hide(bone);
 			return;
 		}
 		BoneChannels channels = channels(animation, bone.getName());
-		double seconds = (GunClientState.effectElapsed(entity.getId()) + partialTick) / 20.0D;
-		Vec3 rotation = sample(channels == null ? null : channels.rotation(), seconds);
+		double seconds = (GunClientState.effectElapsed(entity.getId())
+				+ partialTick) / 20.0D;
+		Vec3 rotation = sample(channels == null ? null
+				: channels.rotation(), seconds);
 		if (rotation != null) {
 			bone.setRotX((float) Math.toRadians(rotation.x()));
 			bone.setRotY((float) Math.toRadians(rotation.y()));
 			bone.setRotZ((float) Math.toRadians(rotation.z()));
 		}
-		Vec3 position = sample(channels == null ? null : channels.position(), seconds);
+		Vec3 position = sample(channels == null ? null
+				: channels.position(), seconds);
 		if (position != null) {
 			bone.setPosX(position.x());
 			bone.setPosY(position.y());
 			bone.setPosZ(position.z());
 		}
-		Vec3 scale = sample(channels == null ? null : channels.scale(), seconds);
+		Vec3 scale = sample(channels == null ? null
+				: channels.scale(), seconds);
 		setScale(bone, scale == null
-				? ("rotate_effect".equals(bone.getName()) ? ONE : ZERO) : scale);
-	}
-
-	public static void clearCache() {
-		CACHE.clear();
+				? ("rotate_effect".equals(bone.getName()) ? ONE : ZERO)
+				: scale);
 	}
 
 	private static BoneChannels channels(String animation, String bone) {
 		Map<String, BoneChannels> bones = load().get(animation);
 		return bones == null ? null : bones.get(bone);
+	}
+
+	public static void clearCache() {
+		CACHE.clear();
 	}
 
 	private static Map<String, Map<String, BoneChannels>> load() {
@@ -74,9 +81,10 @@ public final class ThunderHammerEffect {
 		}
 		try (var stream = Minecraft.getInstance().getResourceManager()
 				.getResource(ANIMATION).orElseThrow().open();
-			 var reader = new InputStreamReader(stream, StandardCharsets.UTF_8)) {
-			var animations = JsonParser.parseReader(reader).getAsJsonObject()
-					.getAsJsonObject("animations");
+			 var reader = new InputStreamReader(stream,
+					 StandardCharsets.UTF_8)) {
+			var animations = com.google.gson.JsonParser.parseReader(reader)
+					.getAsJsonObject().getAsJsonObject("animations");
 			for (String animationName : animations.keySet()) {
 				var animation = animations.getAsJsonObject(animationName);
 				if (animation == null || !animation.has("bones")) {
@@ -97,12 +105,15 @@ public final class ThunderHammerEffect {
 				CACHE.put(animationName, Map.copyOf(parsed));
 			}
 		} catch (Exception exception) {
-			TkGun.LOGGER.error("[tkgun] 雷锤特效动画读取失败", exception);
+			TkGun.LOGGER.error(
+					"[mechaniciancombat] Failed to load Thunder Hammer effect",
+					exception);
 		}
 		return CACHE;
 	}
 
-	private static TreeMap<Double, Vec3> channel(JsonElement source) {
+	private static TreeMap<Double, Vec3> channel(
+			com.google.gson.JsonElement source) {
 		if (source == null) {
 			return null;
 		}
@@ -118,7 +129,16 @@ public final class ThunderHammerEffect {
 		if (!source.isJsonObject()) {
 			return null;
 		}
-		for (var frame : source.getAsJsonObject().entrySet()) {
+		var framesObject = source.getAsJsonObject();
+		if (framesObject.has("vector")) {
+			Vec3 constant = vector(framesObject.get("vector"));
+			if (constant != null) {
+				frames.put(0.0D, constant);
+				return frames;
+			}
+			return null;
+		}
+		for (var frame : framesObject.entrySet()) {
 			Vec3 vector = vectorValue(frame.getValue());
 			if (vector != null) {
 				frames.put(Double.parseDouble(frame.getKey()), vector);
@@ -127,7 +147,8 @@ public final class ThunderHammerEffect {
 		return frames.isEmpty() ? null : frames;
 	}
 
-	private static Vec3 vectorValue(JsonElement value) {
+	private static Vec3 vectorValue(
+			com.google.gson.JsonElement value) {
 		if (value == null || !value.isJsonObject()) {
 			return vector(value);
 		}
@@ -135,11 +156,13 @@ public final class ThunderHammerEffect {
 		if (object.has("vector")) {
 			return vector(object.get("vector"));
 		}
-		return object.has("post") ? vectorValue(object.get("post")) : null;
+		return object.has("post")
+				? vectorValue(object.get("post")) : null;
 	}
 
-	private static Vec3 vector(JsonElement value) {
-		if (value == null || !value.isJsonArray() || value.getAsJsonArray().size() != 3) {
+	private static Vec3 vector(com.google.gson.JsonElement value) {
+		if (value == null || !value.isJsonArray()
+				|| value.getAsJsonArray().size() != 3) {
 			return null;
 		}
 		return new Vec3(value.getAsJsonArray().get(0).getAsFloat(),
@@ -147,12 +170,14 @@ public final class ThunderHammerEffect {
 				value.getAsJsonArray().get(2).getAsFloat());
 	}
 
-	private static Vec3 sample(TreeMap<Double, Vec3> frames, double seconds) {
+	private static Vec3 sample(TreeMap<Double, Vec3> frames,
+			double seconds) {
 		if (frames == null || frames.isEmpty()) {
 			return null;
 		}
 		var frame = frames.floorEntry(seconds);
-		return frame == null ? frames.firstEntry().getValue() : frame.getValue();
+		return frame == null ? frames.firstEntry().getValue()
+				: frame.getValue();
 	}
 
 	private static void setScale(GeoBone bone, Vec3 scale) {
@@ -166,8 +191,8 @@ public final class ThunderHammerEffect {
 	}
 
 	private record BoneChannels(TreeMap<Double, Vec3> rotation,
-								TreeMap<Double, Vec3> position,
-								TreeMap<Double, Vec3> scale) {
+			TreeMap<Double, Vec3> position,
+			TreeMap<Double, Vec3> scale) {
 	}
 
 	private record Vec3(float x, float y, float z) {

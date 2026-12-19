@@ -19,6 +19,16 @@ public final class StackNbt {
 		update.accept(stack.getOrCreateTag());
 	}
 
+	public static CompoundTag encode(ItemStack stack) {
+		CompoundTag tag = new CompoundTag();
+		stack.save(tag);
+		return tag;
+	}
+
+	public static ItemStack decode(CompoundTag tag) {
+		return ItemStack.of(tag);
+	}
+
 	private StackNbt() {
 	}
 }

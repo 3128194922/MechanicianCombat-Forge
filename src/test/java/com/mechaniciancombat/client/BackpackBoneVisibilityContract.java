@@ -43,8 +43,8 @@ public final class BackpackBoneVisibilityContract {
             var animations = com.google.gson.JsonParser.parseReader(
                             new java.io.InputStreamReader(stream, java.nio.charset.StandardCharsets.UTF_8))
                     .getAsJsonObject().getAsJsonObject("animations");
-            if (!animations.has("jump_cooldown")) {
-                throw new AssertionError("missing jump_cooldown clip");
+            if (!animations.has("jump_fly") || !animations.has("jump_cd")) {
+                throw new AssertionError("missing r1614 jump_fly/jump_cd clips");
             }
         } catch (java.io.IOException error) {
             throw new AssertionError("cannot read " + jumpPath, error);
@@ -62,7 +62,7 @@ public final class BackpackBoneVisibilityContract {
             }
         }
         // 背包几何必须包含推进器与导弹舱骨骼，否则状态动画无处落地。
-        for (String geo : new String[]{"combat_backpack", "combat_backpack_rig"}) {
+        for (String geo : new String[]{"combat_backpack"}) {
             String path = "/assets/tkgun/geo/entity/" + geo + ".geo.json";
             try (var stream = BackpackBoneVisibilityContract.class.getResourceAsStream(path)) {
                 if (stream == null) throw new AssertionError("missing resource: " + path);

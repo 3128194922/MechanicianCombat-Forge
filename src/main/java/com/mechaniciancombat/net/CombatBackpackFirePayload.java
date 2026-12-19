@@ -3,8 +3,6 @@ package com.mechaniciancombat.net;
 import com.mechaniciancombat.TkGun;
 import net.minecraft.network.FriendlyByteBuf;
 
-
-
 /** Client-side spawn point plus the current camera frustum used for target marking. */
 public record CombatBackpackFirePayload(double x, double y, double z,
 										double cameraX, double cameraY, double cameraZ,

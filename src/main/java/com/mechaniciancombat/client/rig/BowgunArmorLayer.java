@@ -1,14 +1,7 @@
 package com.mechaniciancombat.client.rig;
 
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.model.HumanoidModel;
-import net.minecraft.client.model.geom.ModelLayers;
-import net.minecraft.client.model.geom.ModelPart;
-import net.minecraft.client.model.geom.PartPose;
-import net.minecraft.client.renderer.entity.ItemRenderer;
-import net.minecraftforge.client.ForgeHooksClient;
-import net.minecraftforge.client.extensions.common.IClientItemExtensions;
-import net.minecraftforge.registries.ForgeRegistries;
+import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.Sheets;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -19,10 +12,10 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ArmorItem;
 import net.minecraft.world.item.ArmorMaterial;
+import net.minecraft.world.item.DyeableLeatherItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.armortrim.ArmorTrim;
-import net.minecraft.world.item.DyeableLeatherItem;
-import net.minecraft.tags.ItemTags;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.core.Direction;
 import net.minecraft.world.phys.Vec3;
@@ -37,13 +30,12 @@ import software.bernie.geckolib.renderer.layer.GeoRenderLayer;
 import java.util.List;
 
 /**
- * 旧版自定义玩家 rig 的盔甲绘制器，目前未注册、不会参与渲染。
+ * 把原版玩家盔甲画在 GeckoLib rig 的身体骨骼上。
  *
- * <p>当前架构保留原版 {@code PlayerRenderer} 和其装备特征层；PlayerAnimator 将动作应用到原版玩家模型，
- * GeckoLib rig 只绘制枪械。不要把此层重新添加到 {@code BowgunRigRenderer}：它会再画一遍原版盔甲，
- * 并绕开其它模组自己的盔甲渲染器。
- *
- * <p>以下代码保留的是旧方案：在每一根 GeckoLib 身体骨骼自己的 poseStack 里，把该骨骼的方块按盔甲贴图再画一遍：
+ * <p>本模组在手持破垒重炮时取消的是**整条 PlayerEntityRenderer**，原版
+ * {@code ArmorFeatureRenderer} 也跟着不执行。这里不能再拿原版 PlayerEntityModel 近似 rig 姿势
+ * （那会造成之前出现过的肢体变形），而是在每一根身体骨骼自己的 poseStack 里，把该骨骼的方块
+ * 按盔甲贴图再画一遍：
  *
  * <ul>
  *   <li>头盔 → {@code head}</li>
@@ -59,14 +51,13 @@ import java.util.List;
 	 * {@code RenderLayer.getArmorCutoutNoCull(texture)}。
  * 染色、多材质层、盔甲镶饰和附魔光效都按原版 ArmorFeatureRenderer 的数据路径处理。
  *
- * <p>可关闭：启动参数 {@code -Dtkgun.armorlayer=false}。
+ * <p>可关闭：启动参数 {@code -Dmechaniciancombat.armorlayer=false}。
  */
 public final class BowgunArmorLayer extends GeoRenderLayer<BowgunRig> {
 	private static final boolean ENABLED =
-			!"false".equalsIgnoreCase(System.getProperty("tkgun.armorlayer", "true"));
-	private static final net.minecraft.util.RandomSource REFERENCE_CUBE_RANDOM = net.minecraft.util.RandomSource.create(0L);
-	private HumanoidModel<LivingEntity> innerArmorModel;
-	private HumanoidModel<LivingEntity> outerArmorModel;
+			!"false".equalsIgnoreCase(System.getProperty("mechaniciancombat.armorlayer", "true"));
+	/** 原版玩家盔甲贴图的默认染色值（皮革）。 */
+	private static final int DEFAULT_LEATHER_COLOR = -6265536;
 
 	public BowgunArmorLayer(GeoRenderer<BowgunRig> renderer) {
 		super(renderer);
@@ -95,112 +86,27 @@ public final class BowgunArmorLayer extends GeoRenderLayer<BowgunRig> {
 			if (!(stack.getItem() instanceof ArmorItem armor) || armor.getEquipmentSlot() != slot) {
 				continue;
 			}
-			ResourceLocation itemId = ForgeRegistries.ITEMS.getKey(stack.getItem());
-			if (itemId != null && (itemId.getNamespace().equals("caverns_and_chasms")
-					|| itemId.getNamespace().equals("oreganized"))
-					&& renderReferenceArmor(poseStack, bone, living, stack, armor, slot, buffers, packedLight, packedOverlay)) {
-				continue;
-			}
 			boolean inner = slot == EquipmentSlot.LEGS;
 			float inflate = (inner ? 0.5F : 1.0F) / 16.0F;
-			int color = stack.getItem() instanceof DyeableLeatherItem dyeable
-					? (dyeable.getColor(stack) | 0xFF000000)
+			int color = stack.getItem() instanceof DyeableLeatherItem
+					? (leatherColor(stack) | 0xFF000000)
 					: -1;
 			ArmorMaterial material = armor.getMaterial();
 			ResourceLocation materialId = ResourceLocation.tryParse(material.getName());
 			if (materialId != null) {
+				int layerColor = stack.getItem() instanceof DyeableLeatherItem ? color : -1;
 				ResourceLocation texture = new ResourceLocation(materialId.getNamespace(),
 						"textures/models/armor/" + materialId.getPath()
 								+ "_layer_" + (inner ? 2 : 1) + ".png");
 				renderCubes(poseStack, bone, buffers.getBuffer(RenderType.armorCutoutNoCull(texture)),
-						packedLight, packedOverlay, color, inflate);
+						packedLight, packedOverlay, layerColor, inflate);
 			}
 			renderTrim(poseStack, bone, stack, armor, inner, buffers, packedLight, packedOverlay, inflate);
-			if (stack.isEnchanted()) {
+			if (stack.hasFoil()) {
 				renderCubes(poseStack, bone, buffers.getBuffer(RenderType.armorEntityGlint()),
 						packedLight, packedOverlay, -1, inflate);
 			}
 		}
-	}
-
-	/** Uses the armor item's Forge model and texture for the two supported mods. */
-	private boolean renderReferenceArmor(PoseStack poseStack, GeoBone bone, LivingEntity wearer,
-			ItemStack stack, ArmorItem armor, EquipmentSlot slot, MultiBufferSource buffers,
-			int light, int overlay) {
-		boolean inner = slot == EquipmentSlot.LEGS;
-		HumanoidModel<LivingEntity> base = inner ? innerArmorModel : outerArmorModel;
-		if (base == null) {
-			base = new HumanoidModel<>(Minecraft.getInstance().getEntityModels()
-					.bakeLayer(inner ? ModelLayers.PLAYER_INNER_ARMOR : ModelLayers.PLAYER_OUTER_ARMOR));
-			if (inner) innerArmorModel = base; else outerArmorModel = base;
-		}
-		HumanoidModel<?> model = IClientItemExtensions.of(stack).getHumanoidArmorModel(wearer, stack, slot, base);
-		String modelName = model.getClass().getName();
-		String kind = modelName.equals("galena.oreganized.client.model.ElectrumArmorModel") ? "electrum"
-				: modelName.equals("com.teamabnormals.caverns_and_chasms.client.model.ToolbeltModel") ? "toolbelt" : "humanoid";
-		String name = ArmorPartPolicy.part(kind, bone.getName(), slot.name());
-		if (name == null) return true;
-		ModelPart part = modelPart(model, name);
-		ModelPart reference = modelPart(base, ArmorPartPolicy.part("humanoid", bone.getName(), slot.name()));
-		if (part == null || reference == null || reference.isEmpty()) return false;
-		ModelPart.Cube cube = reference.getRandomCube(REFERENCE_CUBE_RANDOM);
-		GeoCube geo = bone.getCubes().get(0);
-		PartPose saved = part.storePose();
-		boolean wasVisible = part.visible;
-		poseStack.pushPose();
-		try {
-			if (!ArmorModelAlignment.apply(poseStack, geo, cube, part)) return false;
-			part.visible = true;
-			ResourceLocation mat = ResourceLocation.tryParse(armor.getMaterial().getName());
-			if (mat == null) return false;
-			String defaultTexture = mat.getNamespace() + ":textures/models/armor/" + mat.getPath()
-					+ "_layer_" + (inner ? 2 : 1) + ".png";
-			String texture = ForgeHooksClient.getArmorTexture(wearer, stack, defaultTexture, slot, null);
-			int color = stack.getItem() instanceof DyeableLeatherItem dye ? dye.getColor(stack) : 0xffffff;
-			VertexConsumer consumer = ItemRenderer.getArmorFoilBuffer(buffers,
-					RenderType.armorCutoutNoCull(new ResourceLocation(texture)), false, stack.hasFoil());
-			part.render(poseStack, consumer, light, overlay, (color >> 16 & 255) / 255f,
-					(color >> 8 & 255) / 255f, (color & 255) / 255f, 1);
-			if (stack.getItem() instanceof DyeableLeatherItem) {
-				String overlayDefault = defaultTexture.substring(0, defaultTexture.length() - 4) + "_overlay.png";
-				String overlayTexture = ForgeHooksClient.getArmorTexture(wearer, stack, overlayDefault, slot, "overlay");
-				part.render(poseStack, buffers.getBuffer(RenderType.armorCutoutNoCull(new ResourceLocation(overlayTexture))), light, overlay);
-			}
-			if (Minecraft.getInstance().level != null) {
-				ArmorTrim trim = ArmorTrim.getTrim(Minecraft.getInstance().level.registryAccess(), stack).orElse(null);
-				if (trim != null) {
-					ResourceLocation trimId = inner ? trim.innerTexture(armor.getMaterial()) : trim.outerTexture(armor.getMaterial());
-					TextureAtlasSprite sprite = Minecraft.getInstance().getModelManager().getAtlas(Sheets.ARMOR_TRIMS_SHEET).getSprite(trimId);
-					part.render(poseStack, sprite.wrap(buffers.getBuffer(Sheets.armorTrimsSheet())), light, overlay);
-				}
-			}
-			return true;
-		} finally {
-			part.loadPose(saved);
-			part.visible = wasVisible;
-			poseStack.popPose();
-		}
-	}
-
-	private static ModelPart modelPart(HumanoidModel<?> model, String name) {
-		if (name == null) return null;
-		return switch (name) {
-			case "head" -> model.head;
-			case "body" -> model.body;
-			case "leftArm" -> model.leftArm;
-			case "rightArm" -> model.rightArm;
-			case "leftLeg" -> model.leftLeg;
-			case "rightLeg" -> model.rightLeg;
-			default -> {
-				try {
-					var field = model.getClass().getDeclaredField(name);
-					field.setAccessible(true);
-					yield (ModelPart) field.get(model);
-				} catch (ReflectiveOperationException | ClassCastException e) {
-					yield null;
-				}
-			}
-		};
 	}
 
 	/** 一根 rig 骨骼需要承接哪些装备槽（护腿和靴子会共用腿骨）。 */
@@ -217,12 +123,13 @@ public final class BowgunArmorLayer extends GeoRenderLayer<BowgunRig> {
 	private void renderTrim(PoseStack poseStack, GeoBone bone, ItemStack stack, ArmorItem armor,
 							boolean inner, MultiBufferSource buffers, int packedLight,
 							int packedOverlay, float inflate) {
-		ArmorTrim trim = ArmorTrim.getTrim(Minecraft.getInstance().level.registryAccess(), stack).orElse(null);
-		if (trim == null) {
+		Minecraft client = Minecraft.getInstance();
+		if (client.level == null || client.getModelManager() == null) {
 			return;
 		}
-		Minecraft client = Minecraft.getInstance();
-		if (client.getModelManager() == null) {
+		ArmorTrim trim = ArmorTrim.getTrim(
+				client.level.registryAccess(), stack).orElse(null);
+		if (trim == null) {
 			return;
 		}
 		ResourceLocation modelId = inner
@@ -257,12 +164,23 @@ public final class BowgunArmorLayer extends GeoRenderLayer<BowgunRig> {
 		for (GeoCube cube : sourceBone.getCubes()) {
 			GeoCube shaped = mirrorSource != null ? mirrorX(cube) : cube;
 			this.renderer.renderCube(poseStack, dilate(shaped, inflate), buffer,
-					packedLight, packedOverlay,
-					((color >> 16) & 255) / 255.0F,
-					((color >> 8) & 255) / 255.0F,
-					(color & 255) / 255.0F,
-					((color >>> 24) & 255) / 255.0F);
+					packedLight, OverlayTexture.NO_OVERLAY,
+					((color >> 16) & 0xFF) / 255.0F,
+					((color >> 8) & 0xFF) / 255.0F,
+					(color & 0xFF) / 255.0F,
+					((color >>> 24) & 0xFF) / 255.0F);
 		}
+	}
+
+	private static int leatherColor(ItemStack stack) {
+		CompoundTag tag = stack.getTag();
+		if (tag != null && tag.contains("display")) {
+			CompoundTag display = tag.getCompound("display");
+			if (display.contains("color", 99)) {
+				return display.getInt("color");
+			}
+		}
+		return DEFAULT_LEATHER_COLOR;
 	}
 
 	/**

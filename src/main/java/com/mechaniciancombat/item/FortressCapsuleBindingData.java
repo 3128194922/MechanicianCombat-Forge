@@ -1,44 +1,58 @@
 package com.mechaniciancombat.item;
 
 import com.mechaniciancombat.TkGun;
-import com.mechaniciancombat.registry.ModRegistries;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.network.chat.Component;
-import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
+import com.mechaniciancombat.TkGunServer;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.network.chat.Component;
 
 import java.util.UUID;
 
-/** 通用重炮遣迫胶囊与三把重炮之间的持久 UUID/编号绑定。 */
+/**
+ * Persistent UUID + sequential code (A1..A10, B1..B10, ..., Z1..Z10) + cannon
+ * variant binding between a heavy cannon (Fortress Destroyer Gun, Silent Storm,
+ * or Veritas et Justitia) and a Universal Cannon Dispatch Capsule.
+ */
 public final class FortressCapsuleBindingData {
 	public static final int VARIANT_FORTRESS = 0;
 	public static final int VARIANT_SILENT_STORM = 1;
 	public static final int VARIANT_VERITAS = 2;
-	private static final String GUN_UUID = "tkgun_fortress_gun_uuid";
-	private static final String GUN_CODE = "tkgun_fortress_gun_code";
-	private static final String CAPSULE_GUN_UUID = "tkgun_fortress_capsule_gun_uuid";
-	private static final String CAPSULE_GUN_CODE = "tkgun_fortress_capsule_gun_code";
-	private static final String CAPSULE_GUN_VARIANT = "tkgun_fortress_capsule_gun_variant";
+
+	private static final String GUN_UUID = "mechaniciancombat_fortress_gun_uuid";
+	private static final String GUN_CODE = "mechaniciancombat_fortress_gun_code";
+	private static final String CAPSULE_GUN_UUID =
+			"mechaniciancombat_fortress_capsule_gun_uuid";
+	private static final String CAPSULE_GUN_CODE =
+			"mechaniciancombat_fortress_capsule_gun_code";
+	private static final String CAPSULE_GUN_VARIANT =
+			"mechaniciancombat_fortress_capsule_gun_variant";
 
 	private FortressCapsuleBindingData() {
 	}
 
+	/** True for any of the three heavy cannons eligible for drop-pod dispatch. */
 	public static boolean isFortressGun(ItemStack stack) {
 		return stack != null && !stack.isEmpty()
-				&& (stack.is(ModRegistries.BOWGUN.get())
-				|| stack.is(ModRegistries.ABYSSAL_ANCIENT_CANNON.get())
-				|| stack.is(ModRegistries.VERITAS_ET_JUSTITIA.get()));
+				&& (TkGunServer.BOWGUN != null && stack.is(TkGunServer.BOWGUN)
+						|| TkGunServer.ABYSSAL_ANCIENT_CANNON != null
+								&& stack.is(TkGunServer.ABYSSAL_ANCIENT_CANNON)
+						|| TkGunServer.VERITAS_ET_JUSTITIA != null
+								&& stack.is(TkGunServer.VERITAS_ET_JUSTITIA));
 	}
 
 	public static int gunVariant(ItemStack gun) {
 		if (gun != null && !gun.isEmpty()) {
-			if (gun.is(ModRegistries.ABYSSAL_ANCIENT_CANNON.get())) {
+			if (TkGunServer.ABYSSAL_ANCIENT_CANNON != null
+					&& gun.is(TkGunServer.ABYSSAL_ANCIENT_CANNON)) {
 				return VARIANT_SILENT_STORM;
 			}
-			if (gun.is(ModRegistries.VERITAS_ET_JUSTITIA.get())) {
+			if (TkGunServer.VERITAS_ET_JUSTITIA != null
+					&& gun.is(TkGunServer.VERITAS_ET_JUSTITIA)) {
 				return VARIANT_VERITAS;
 			}
 		}
@@ -46,13 +60,15 @@ public final class FortressCapsuleBindingData {
 	}
 
 	public static Item itemForVariant(int variant) {
-		if (variant == VARIANT_SILENT_STORM) {
-			return ModRegistries.ABYSSAL_ANCIENT_CANNON.get();
+		if (variant == VARIANT_SILENT_STORM
+				&& TkGunServer.ABYSSAL_ANCIENT_CANNON != null) {
+			return TkGunServer.ABYSSAL_ANCIENT_CANNON;
 		}
-		if (variant == VARIANT_VERITAS) {
-			return ModRegistries.VERITAS_ET_JUSTITIA.get();
+		if (variant == VARIANT_VERITAS
+				&& TkGunServer.VERITAS_ET_JUSTITIA != null) {
+			return TkGunServer.VERITAS_ET_JUSTITIA;
 		}
-		return ModRegistries.BOWGUN.get();
+		return TkGunServer.BOWGUN;
 	}
 
 	public static boolean isFortressCapsule(ItemStack stack) {
@@ -69,12 +85,18 @@ public final class FortressCapsuleBindingData {
 	}
 
 	public static UUID gunUuid(ItemStack gun) {
-		return isFortressGun(gun) && StackNbt.copy(gun).hasUUID(GUN_UUID)
-				? StackNbt.copy(gun).getUUID(GUN_UUID) : null;
+		if (!isFortressGun(gun)) {
+			return null;
+		}
+		CompoundTag data = customData(gun);
+		return data.hasUUID(GUN_UUID) ? data.getUUID(GUN_UUID) : null;
 	}
 
 	public static String gunCode(ItemStack gun) {
-		return isFortressGun(gun) ? StackNbt.copy(gun).getString(GUN_CODE) : "";
+		if (!isFortressGun(gun)) {
+			return "";
+		}
+		return customData(gun).getString(GUN_CODE);
 	}
 
 	public static boolean hasGunBinding(ItemStack gun) {
@@ -85,34 +107,40 @@ public final class FortressCapsuleBindingData {
 		if (!isFortressGun(gun)) {
 			return;
 		}
-		StackNbt.update(gun, tag -> {
+		StackNbt.update(gun, nbt -> {
 			if (uuid == null || code == null || code.isEmpty()) {
-				tag.remove(GUN_UUID);
-				tag.remove(GUN_CODE);
+				nbt.remove(GUN_UUID);
+				nbt.remove(GUN_CODE);
 			} else {
-				tag.putUUID(GUN_UUID, uuid);
-				tag.putString(GUN_CODE, code);
+				nbt.putUUID(GUN_UUID, uuid);
+				nbt.putString(GUN_CODE, code);
 			}
 		});
 	}
 
 	public static UUID capsuleGunUuid(ItemStack capsule) {
-		return isFortressCapsule(capsule) && StackNbt.copy(capsule).hasUUID(CAPSULE_GUN_UUID)
-				? StackNbt.copy(capsule).getUUID(CAPSULE_GUN_UUID) : null;
+		if (!isFortressCapsule(capsule)) {
+			return null;
+		}
+		CompoundTag data = customData(capsule);
+		return data.hasUUID(CAPSULE_GUN_UUID)
+				? data.getUUID(CAPSULE_GUN_UUID) : null;
 	}
 
 	public static String capsuleCode(ItemStack capsule) {
-		return isFortressCapsule(capsule)
-				? StackNbt.copy(capsule).getString(CAPSULE_GUN_CODE) : "";
+		if (!isFortressCapsule(capsule)) {
+			return "";
+		}
+		return customData(capsule).getString(CAPSULE_GUN_CODE);
 	}
 
 	public static int capsuleVariant(ItemStack capsule) {
 		if (!isFortressCapsule(capsule)) {
 			return VARIANT_FORTRESS;
 		}
-		int variant = StackNbt.copy(capsule).getInt(CAPSULE_GUN_VARIANT);
-		return variant == VARIANT_SILENT_STORM || variant == VARIANT_VERITAS
-				? variant : VARIANT_FORTRESS;
+		int v = customData(capsule).getInt(CAPSULE_GUN_VARIANT);
+		return v == VARIANT_SILENT_STORM || v == VARIANT_VERITAS
+				? v : VARIANT_FORTRESS;
 	}
 
 	public static boolean hasCapsuleBinding(ItemStack capsule) {
@@ -123,27 +151,39 @@ public final class FortressCapsuleBindingData {
 		setCapsuleBinding(capsule, uuid, code, VARIANT_FORTRESS);
 	}
 
-	public static void setCapsuleBinding(ItemStack capsule, UUID uuid, String code, int variant) {
+	public static void setCapsuleBinding(ItemStack capsule, UUID uuid,
+										 String code, int variant) {
 		if (!isFortressCapsule(capsule)) {
 			return;
 		}
-		int clamped = variant == VARIANT_SILENT_STORM || variant == VARIANT_VERITAS
+		int clampedVariant = variant == VARIANT_SILENT_STORM || variant == VARIANT_VERITAS
 				? variant : VARIANT_FORTRESS;
-		StackNbt.update(capsule, tag -> {
+		StackNbt.update(capsule, nbt -> {
 			if (uuid == null || code == null || code.isEmpty()) {
-				tag.remove(CAPSULE_GUN_UUID);
-				tag.remove(CAPSULE_GUN_CODE);
-				tag.remove(CAPSULE_GUN_VARIANT);
+				nbt.remove(CAPSULE_GUN_UUID);
+				nbt.remove(CAPSULE_GUN_CODE);
+				nbt.remove(CAPSULE_GUN_VARIANT);
 			} else {
-				tag.putUUID(CAPSULE_GUN_UUID, uuid);
-				tag.putString(CAPSULE_GUN_CODE, code);
-				tag.putInt(CAPSULE_GUN_VARIANT, clamped);
+				nbt.putUUID(CAPSULE_GUN_UUID, uuid);
+				nbt.putString(CAPSULE_GUN_CODE, code);
+				nbt.putInt(CAPSULE_GUN_VARIANT, clampedVariant);
 			}
 		});
 	}
 
-	public static boolean bindInContainer(ServerPlayer player, ItemStack capsule, ItemStack gun) {
-		if (!isFortressCapsule(capsule) || !isFortressGun(gun)) {
+	/**
+	 * Performs right-click binding between a Universal Cannon Dispatch Capsule
+	 * and any supported heavy cannon inside any GUI container.
+	 */
+	public static boolean bindInContainer(Player player,
+										  ItemStack capsule, ItemStack gun) {
+		if (player == null || !isFortressCapsule(capsule) || !isFortressGun(gun)) {
+			return false;
+		}
+		if (player.level().isClientSide()) {
+			return true;
+		}
+		if (!(player instanceof ServerPlayer serverPlayer)) {
 			return false;
 		}
 		UUID uuid = gunUuid(gun);
@@ -152,46 +192,112 @@ public final class FortressCapsuleBindingData {
 			if (uuid == null) {
 				uuid = UUID.randomUUID();
 			}
-			code = FortressCapsuleBindingState.allocateCode(player);
+			code = FortressCapsuleBindingState.allocateCode(serverPlayer);
 			setGunBinding(gun, uuid, code);
 		} else if (!code.contains("：") && !code.contains(":")) {
-			code = player.getGameProfile().getName() + "：" + code;
+			code = serverPlayer.getName().getString() + "：" + code;
 			setGunBinding(gun, uuid, code);
 		}
 		int variant = gunVariant(gun);
 		setCapsuleBinding(capsule, uuid, code, variant);
-		player.serverLevel().playSound(null, player.getX(), player.getY(), player.getZ(),
-				SoundEvents.ENCHANTMENT_TABLE_USE, SoundSource.PLAYERS, 1.0F, 1.0F);
-		player.displayClientMessage(Component.translatable(
-				"message.tkgun.fortress_capsule.bound", code), true);
-		TkGun.LOGGER.info("[tkgun] 通用重炮遣迫胶囊绑定 code={} variant={} player={}",
-				code, variant, player.getName().getString());
+		serverPlayer.serverLevel().playSound(null,
+				serverPlayer.getX(), serverPlayer.getY(), serverPlayer.getZ(),
+				SoundEvents.ENCHANTMENT_TABLE_USE,
+				SoundSource.PLAYERS, 1.0F, 1.0F);
+		serverPlayer.displayClientMessage(
+				Component.translatable("message.mechaniciancombat.fortress_capsule.bound", code),
+				true);
+		TkGun.LOGGER.info(
+				"[mechaniciancombat] 通用重炮遣迫胶囊绑定成功 code={} variant={} uuid={} 玩家={}",
+				code, variant, uuid, serverPlayer.getName().getString());
 		return true;
 	}
 
-	public static boolean unbindInContainer(ServerPlayer player, ItemStack stack) {
-		if (stack == null || stack.isEmpty()) {
+	/**
+	 * Binds a heavy cannon directly to the player's Herald undersuit carrier
+	 * when clicking the Dispatch Fortress node with a cannon on the cursor.
+	 */
+	public static boolean bindGunToCarrier(ServerPlayer serverPlayer,
+			ItemStack carrier, ItemStack gun) {
+		if (serverPlayer == null || carrier == null || carrier.isEmpty()
+				|| !BackpackUpgradeData.isCarrier(carrier)
+				|| !isFortressGun(gun)) {
 			return false;
 		}
-		boolean capsule = isFortressCapsule(stack) && hasCapsuleBinding(stack);
-		boolean gun = !capsule && isFortressGun(stack) && hasGunBinding(stack);
-		if (!capsule && !gun) {
+		UUID uuid = gunUuid(gun);
+		String code = gunCode(gun);
+		if (uuid == null || code.isEmpty()) {
+			if (uuid == null) {
+				uuid = UUID.randomUUID();
+			}
+			code = FortressCapsuleBindingState.allocateCode(serverPlayer);
+			setGunBinding(gun, uuid, code);
+		} else if (!code.contains("：") && !code.contains(":")) {
+			code = serverPlayer.getName().getString() + "：" + code;
+			setGunBinding(gun, uuid, code);
+		}
+		int variant = gunVariant(gun);
+		BackpackUpgradeData.setFortressCapsuleBinding(
+				carrier, uuid, code, variant);
+		serverPlayer.serverLevel().playSound(null,
+				serverPlayer.getX(), serverPlayer.getY(), serverPlayer.getZ(),
+				SoundEvents.ENCHANTMENT_TABLE_USE,
+				SoundSource.PLAYERS, 1.0F, 1.0F);
+		serverPlayer.displayClientMessage(
+				Component.translatable("message.mechaniciancombat.fortress_capsule.bound", code),
+				true);
+		TkGun.LOGGER.info(
+				"[mechaniciancombat] 召令底衣重炮绑定成功 code={} variant={} uuid={} 玩家={}",
+				code, variant, uuid, serverPlayer.getName().getString());
+		return true;
+	}
+
+	/**
+	 * Clears the binding from a bound Universal Cannon Dispatch Capsule or a
+	 * bound heavy cannon when Shift+right-clicking an empty GUI slot.
+	 */
+	public static boolean unbindInContainer(Player player,
+											ItemStack stack) {
+		if (player == null || stack == null || stack.isEmpty()) {
 			return false;
 		}
-		String previous = capsule ? capsuleCode(stack) : gunCode(stack);
-		if (capsule) {
+		boolean isCapsule = isFortressCapsule(stack) && hasCapsuleBinding(stack);
+		boolean isGun = !isCapsule && isFortressGun(stack) && hasGunBinding(stack);
+		if (!isCapsule && !isGun) {
+			return false;
+		}
+		String previousCode = isCapsule ? capsuleCode(stack) : gunCode(stack);
+		if (isCapsule) {
 			setCapsuleBinding(stack, null, null, VARIANT_FORTRESS);
 		} else {
 			setGunBinding(stack, null, null);
 		}
-		player.serverLevel().playSound(null, player.getX(), player.getY(), player.getZ(),
-				SoundEvents.GRINDSTONE_USE, SoundSource.PLAYERS, 0.9F, 1.1F);
-		player.displayClientMessage(Component.translatable(
-				"message.tkgun.fortress_capsule.unbound", previous), true);
+		if (player.level().isClientSide()) {
+			if (player.isCreative()) {
+				player.playSound(SoundEvents.GRINDSTONE_USE, 0.9F, 1.1F);
+				player.displayClientMessage(Component.translatable(
+						"message.mechaniciancombat.fortress_capsule.unbound",
+						previousCode), true);
+			}
+			return true;
+		}
+		if (player instanceof ServerPlayer serverPlayer) {
+			serverPlayer.serverLevel().playSound(null,
+					serverPlayer.getX(), serverPlayer.getY(), serverPlayer.getZ(),
+					SoundEvents.GRINDSTONE_USE,
+					SoundSource.PLAYERS, 0.9F, 1.1F);
+			serverPlayer.displayClientMessage(Component.translatable(
+					"message.mechaniciancombat.fortress_capsule.unbound",
+					previousCode), true);
+			TkGun.LOGGER.info(
+					"[mechaniciancombat] 潜行右键空槽解除空降绑定 type={} code={} 玩家={}",
+					isCapsule ? "capsule" : "cannon", previousCode,
+					serverPlayer.getName().getString());
+		}
 		return true;
 	}
 
-	public static boolean isModuleKind(ItemStack stack) {
-		return isFortressCapsule(stack);
+	private static CompoundTag customData(ItemStack stack) {
+		return StackNbt.copy(stack);
 	}
 }

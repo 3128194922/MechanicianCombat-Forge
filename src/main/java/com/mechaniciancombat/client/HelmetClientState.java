@@ -1,20 +1,28 @@
 package com.mechaniciancombat.client;
 
+import com.mechaniciancombat.item.ArmorUpgradeData;
 import com.mechaniciancombat.item.MechanicianUndersuitItem;
 import com.mechaniciancombat.net.HelmetStatePayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** 头盔展开/折叠的客户端镜像（原版头部层与枪械皮肤层共用）。 */
+/** Client mirror used by both the vanilla head layer and the gun rig skin layer. */
 public final class HelmetClientState {
 	private static final float EXPAND_HAIR_HIDE_SECONDS = 0.25F;
 	private static final float FOLD_HAIR_REVEAL_SECONDS = 0.38F;
+	private static final float HELMET_STABLE_SECONDS = 0.75F;
 
 	public record Pose(String animation, float seconds) {
+	}
+
+	public record Transition(boolean expanded, long startedAt,
+			int durationTicks) {
 	}
 
 	private record State(boolean expanded, long startedAt, int durationTicks) {
@@ -26,8 +34,10 @@ public final class HelmetClientState {
 	}
 
 	public static void apply(HelmetStatePayload payload) {
-		STATES.put(payload.playerUuid(), new State(payload.expanded(),
-				payload.transitionStartedAt(), payload.transitionDurationTicks()));
+		STATES.put(payload.playerUuid(), new State(
+				payload.expanded(),
+				payload.transitionStartedAt(),
+				payload.transitionDurationTicks()));
 	}
 
 	public static void reset() {
@@ -35,51 +45,79 @@ public final class HelmetClientState {
 	}
 
 	public static Pose pose(LivingEntity entity) {
-		State state = STATES.get(entity.getUUID());
+		State state = resolveState(entity);
 		if (state == null) {
-			return new Pose("展开", 0.625F);
+			return new Pose("收起", HELMET_STABLE_SECONDS);
 		}
 		if (state.expanded()) {
 			return state.durationTicks() > 0
-					? new Pose("展开", elapsedSeconds(state)) : new Pose("展开", 0.625F);
+					? new Pose("展开", elapsedSeconds(state))
+					: new Pose("展开", HELMET_STABLE_SECONDS);
 		}
 		return state.durationTicks() > 0
-				? new Pose("收起", elapsedSeconds(state)) : new Pose("收起", 0.625F);
+				? new Pose("收起", elapsedSeconds(state))
+				: new Pose("收起", HELMET_STABLE_SECONDS);
 	}
 
-	/** 展开前 0.25s 保留第二层头发；折叠到 0.38s 才重新露出。 */
-	public static boolean shouldHideHair(LivingEntity entity) {
-		if (!MechanicianUndersuitItem.isWearingFullSet(entity)) {
+	public static Transition transition(LivingEntity entity) {
+		State state = resolveState(entity);
+		return state == null ? null : new Transition(state.expanded(),
+				state.startedAt(), state.durationTicks());
+	}
+
+	public static boolean isClosedState(LivingEntity entity) {
+		State state = resolveState(entity);
+		return state != null && state.expanded();
+	}
+
+	/**
+	 * True only while the visor actually covers the screen. Closing remains
+	 * unoccluded until its authored animation completes; opening stops being
+	 * occluded immediately when the fold animation begins.
+	 */
+	public static boolean isVisorOccluded(LivingEntity entity) {
+		State state = resolveState(entity);
+		if (state == null) {
 			return false;
 		}
-		State state = STATES.get(entity.getUUID());
+		if (state.durationTicks() <= 0) {
+			return state.expanded();
+		}
+		Minecraft client = Minecraft.getInstance();
+		if (client.level == null) {
+			return state.expanded();
+		}
+		float tickDelta = client.getFrameTime();
+		float elapsed = (client.level.getGameTime() + tickDelta) - state.startedAt();
+		if (elapsed >= state.durationTicks()) {
+			return state.expanded();
+		}
+		float progress = Math.max(0.0F, elapsed / state.durationTicks());
+		return state.expanded()
+				? progress >= HelmetScreenCoverAnimation.CLOSE_HUD_SWITCH_PROGRESS
+				: progress < HelmetScreenCoverAnimation.OPEN_HUD_SWITCH_PROGRESS;
+	}
+
+	/**
+	 * The head's second skin layer remains visible through the first 0.25
+	 * seconds of expansion. Folding keeps it hidden until the original 0.38
+	 * second reveal point.
+	 */
+	public static boolean shouldHideHair(LivingEntity entity) {
+		if (!MechanicianUndersuitItem.isWearingOuterSet(entity)) {
+			return false;
+		}
+		State state = resolveState(entity);
 		if (state == null) {
-			// The authored helmet is part of the visible set until the player
-			// explicitly folds it with the helmet key.
-			return true;
+			return false;
 		}
 		if (state.expanded()) {
-			return state.durationTicks() <= 0 || !transitionActive(state)
+			return state.durationTicks() <= 0
+					|| !transitionActive(state)
 					|| elapsedSeconds(state) >= EXPAND_HAIR_HIDE_SECONDS;
 		}
 		return state.durationTicks() > 0 && transitionActive(state)
 				&& elapsedSeconds(state) < FOLD_HAIR_REVEAL_SECONDS;
-	}
-
-	public static boolean isVisorOccluded(LivingEntity entity) {
-		State state = entity == null ? null : STATES.get(entity.getUUID());
-		if (state == null || !state.expanded()) {
-			return false;
-		}
-		if (state.durationTicks() <= 0) {
-			return true;
-		}
-		Minecraft client = Minecraft.getInstance();
-		if (client.level == null) {
-			return false;
-		}
-		return client.level.getGameTime() + client.getFrameTime()
-				>= state.startedAt() + state.durationTicks();
 	}
 
 	private static float elapsedSeconds(State state) {
@@ -88,8 +126,37 @@ public final class HelmetClientState {
 			return state.durationTicks() / 20.0F;
 		}
 		float tickDelta = client.getFrameTime();
-		float elapsedTicks = client.level.getGameTime() - state.startedAt() + tickDelta;
-		return Math.max(0.0F, Math.min(state.durationTicks(), elapsedTicks)) / 20.0F;
+		float elapsedTicks = client.level.getGameTime() - state.startedAt()
+				+ tickDelta;
+		return Math.max(0.0F,
+				Math.min(state.durationTicks(), elapsedTicks)) / 20.0F;
+	}
+
+	/**
+	 * The server packet can arrive before the client world-change reset. Falling
+	 * back to the synchronized chestplate keeps a closed helmet visually closed
+	 * without requiring the player to press G after re-entering a save.
+	 */
+	private static State resolveState(LivingEntity entity) {
+		if (entity == null) {
+			return null;
+		}
+		State networked = STATES.get(entity.getUUID());
+		if (networked != null) {
+			return networked;
+		}
+		if (!(entity instanceof Player player)
+				|| !MechanicianUndersuitItem.isWearingOuterSet(player)) {
+			return null;
+		}
+		ItemStack chest = ArmorUpgradeData.equippedChestplate(player);
+		if (chest.isEmpty()) {
+			return null;
+		}
+		return new State(
+				ArmorUpgradeData.helmetExpanded(chest),
+				ArmorUpgradeData.helmetTransitionStarted(chest),
+				ArmorUpgradeData.helmetTransitionDuration(chest));
 	}
 
 	private static boolean transitionActive(State state) {
@@ -97,7 +164,8 @@ public final class HelmetClientState {
 		if (client.level == null || state.durationTicks() <= 0) {
 			return false;
 		}
-		return client.level.getGameTime() + client.getFrameTime()
+		float tickDelta = client.getFrameTime();
+		return client.level.getGameTime() + tickDelta
 				< state.startedAt() + state.durationTicks();
 	}
 }

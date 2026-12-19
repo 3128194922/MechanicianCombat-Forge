@@ -43,7 +43,7 @@ def convert(content):
             return classes[token]
         if token.startswith('net.minecraft.'):
             parts = token.split('.')
-            for split in range(len(parts)-1, 2, -1):
+            for split in range(len(parts), 2, -1):
                 prefix = '.'.join(parts[:split])
                 if prefix in classes:
                     return classes[prefix] + '.' + '.'.join(members.get(p, p) for p in parts[split:])

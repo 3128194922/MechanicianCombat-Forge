@@ -13,6 +13,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
@@ -40,9 +41,11 @@ public final class Module3And4GameTests {
 				new ItemStack(ModRegistries.KINETIC_SWORD.get()));
 		player.setOnGround(true);
 		var melee = TkGunServer.class.getDeclaredMethod("handleMeleeInput",
-				net.minecraft.server.level.ServerPlayer.class, boolean.class, boolean.class);
+				net.minecraft.server.level.ServerPlayer.class, boolean.class,
+				boolean.class, boolean.class, double.class, double.class,
+				double.class);
 		melee.setAccessible(true);
-		melee.invoke(null, player, true, false);
+		melee.invoke(null, player, true, false, false, 0.0D, 0.0D, 0.0D);
 		var state = TkGunServer.state(player);
 		helper.assertTrue(state.state == com.mechaniciancombat.TkGun.State.MELEE
 						&& state.kineticSwordAttack && state.shotIndex == 1,
@@ -53,7 +56,7 @@ public final class Module3And4GameTests {
 		tickMelee.setAccessible(true);
 		long now = helper.getLevel().getGameTime();
 		state.stateStarted = now - 20L;
-		state.meleeHeld = true;
+		state.meleeInputHeld = true;
 		tickMelee.invoke(null, player, state, now);
 		helper.assertTrue(state.meleeCombo == 2 && state.kineticSwordAttack,
 				"holding attack must chain ATK_1 -> ATK_2");
@@ -64,7 +67,7 @@ public final class Module3And4GameTests {
 	public static void armorTableWritesAndRemovesModules(GameTestHelper helper) throws Exception {
 		FakePlayer player = player(helper, "armor_table_install");
 		ItemStack chest = new ItemStack(ModRegistries.MECHANICIAN_CHESTPLATE.get());
-		player.setItemSlot(EquipmentSlot.CHEST, chest);
+		GameTestFixtures.equip(player, EquipmentSlot.CHEST, chest);
 		ArmorModificationTableScreenHandler menu =
 				new ArmorModificationTableScreenHandler(0, player.getInventory(), BlockPos.ZERO);
 		var sync = ArmorModificationTableScreenHandler.class
@@ -116,36 +119,28 @@ public final class Module3And4GameTests {
 	@GameTest(template = "empty", timeoutTicks = 20)
 	public static void helmetToggleExpandsAndFolds(GameTestHelper helper) {
 		FakePlayer player = player(helper, "helmet_toggle");
-		player.setItemSlot(EquipmentSlot.CHEST,
-				new ItemStack(ModRegistries.MECHANICIAN_CHESTPLATE.get()));
-		player.setItemSlot(EquipmentSlot.LEGS,
-				new ItemStack(ModRegistries.MECHANICIAN_LEGGINGS.get()));
-		player.setItemSlot(EquipmentSlot.FEET,
-				new ItemStack(ModRegistries.MECHANICIAN_BOOTS.get()));
-		var curios = top.theillusivec4.curios.api.CuriosApi.getCuriosInventory(player)
-				.resolve().orElseThrow();
-		curios.setEquippedCurio("back", 0,
-				new ItemStack(ModRegistries.MECHANICIAN_UNDERSUIT.get()));
+		GameTestFixtures.equipFullSuit(player,
+				ModRegistries.MECHANICIAN_UNDERSUIT.get());
 		helper.assertTrue(com.mechaniciancombat.item.MechanicianUndersuitItem
 				.isWearingFullSet(player), "full suit must be detected");
 
-		com.mechaniciancombat.ArmorHelmetController.toggle(player);
+		toggleHelmet(player);
 		ItemStack chest = player.getItemBySlot(EquipmentSlot.CHEST);
-		helper.assertTrue(ArmorUpgradeData.helmetExpanded(chest),
-				"first toggle must expand the helmet");
+		helper.assertTrue(!ArmorUpgradeData.helmetExpanded(chest),
+				"first toggle from the authored closed pose must fold the visor");
 		helper.assertTrue(ArmorUpgradeData.helmetTransitionDuration(chest)
 						== ArmorUpgradeData.HELMET_EXPAND_TICKS,
 				"expand transition must use the authored duration");
 
 		// Immediate second press is discarded while the authored clip is active.
-		com.mechaniciancombat.ArmorHelmetController.toggle(player);
-		helper.assertTrue(ArmorUpgradeData.helmetExpanded(chest),
+		toggleHelmet(player);
+		helper.assertTrue(!ArmorUpgradeData.helmetExpanded(chest),
 				"toggle during transition must be ignored");
 
 		long expired = helper.getLevel().getGameTime()
 				- ArmorUpgradeData.HELMET_EXPAND_TICKS - 1L;
 		ArmorUpgradeData.beginHelmetTransition(chest, true, expired);
-		com.mechaniciancombat.ArmorHelmetController.toggle(player);
+		toggleHelmet(player);
 		helper.assertTrue(!ArmorUpgradeData.helmetExpanded(chest),
 				"toggle after the transition must fold the helmet");
 		helper.succeed();
@@ -154,7 +149,7 @@ public final class Module3And4GameTests {
 	@GameTest(template = "empty", timeoutTicks = 40)
 	public static void armorTableInstallsT1OnLeggings(GameTestHelper helper) throws Exception {
 		FakePlayer player = player(helper, "armor_table_t1");
-		player.setItemSlot(EquipmentSlot.LEGS,
+		GameTestFixtures.equip(player, EquipmentSlot.LEGS,
 				new ItemStack(ModRegistries.MECHANICIAN_LEGGINGS.get()));
 		ArmorModificationTableScreenHandler menu =
 				new ArmorModificationTableScreenHandler(0, player.getInventory(), BlockPos.ZERO);
@@ -176,73 +171,71 @@ public final class Module3And4GameTests {
 		com.mechaniciancombat.screen.BackpackModificationTableScreenHandler menu =
 				new com.mechaniciancombat.screen.BackpackModificationTableScreenHandler(
 						0, player.getInventory(), BlockPos.ZERO);
+		int coreSlot = com.mechaniciancombat.screen.BackpackModificationTableScreenHandler
+				.FIRST_PART_SLOT_INDEX
+				+ com.mechaniciancombat.screen.BackpackModificationTableScreenHandler.CORE_PART_SLOT;
 		int launcherSlot = com.mechaniciancombat.screen.BackpackModificationTableScreenHandler
 				.FIRST_PART_SLOT_INDEX
 				+ com.mechaniciancombat.screen.BackpackModificationTableScreenHandler.LAUNCHER_PART_SLOT;
 		int moduleSlot = com.mechaniciancombat.screen.BackpackModificationTableScreenHandler
 				.FIRST_PART_SLOT_INDEX
-				+ com.mechaniciancombat.screen.BackpackModificationTableScreenHandler.MISSILE_PART_SLOT;
-		menu.getSlot(launcherSlot).set(new ItemStack(ModRegistries.SUMMON_ANTENNA.get()));
-		helper.assertTrue(menu.getSlot(moduleSlot).mayPlace(
-						new ItemStack(ModRegistries.GOLEM_DISPATCH_CAPSULE.get())),
-				"summon antenna must accept the golem capsule");
-		helper.assertTrue(!menu.getSlot(moduleSlot).mayPlace(
-						new ItemStack(ModRegistries.MISSILE_BOX.get())),
-				"summon antenna must reject the missile box");
-		menu.getSlot(launcherSlot).set(
-				new ItemStack(ModRegistries.JUMP_BACKPACK_THRUSTER.get()));
-		helper.assertTrue(menu.getSlot(moduleSlot).mayPlace(
-						new ItemStack(ModRegistries.MISSILE_BOX.get())),
-				"jump thruster must accept the missile box");
+				+ com.mechaniciancombat.screen.BackpackModificationTableScreenHandler.GOLEM_CAPSULE_PART_SLOT;
+		helper.assertTrue(menu.getSlot(coreSlot).mayPlace(
+						new ItemStack(ModRegistries.BACKPACK_CORE.get())),
+				"r1614 backpack table must accept the core component");
+		helper.assertTrue(!menu.getSlot(launcherSlot).mayPlace(
+						new ItemStack(ModRegistries.SUMMON_ANTENNA.get())),
+				"launchers are unlocked via the suit skill tree, not table items");
 		helper.assertTrue(!menu.getSlot(moduleSlot).mayPlace(
 						new ItemStack(ModRegistries.GOLEM_DISPATCH_CAPSULE.get())),
-				"jump thruster must reject the golem capsule");
+				"retired capsule module items must not be installable");
+		helper.assertTrue(!menu.getSlot(moduleSlot).mayPlace(
+						new ItemStack(ModRegistries.MISSILE_BOX.get())),
+				"retired missile module items must not be installable");
 		helper.succeed();
 	}
 
 	@GameTest(template = "empty", timeoutTicks = 40)
 	public static void backpackTableInstallsCoreLauncherAndModule(GameTestHelper helper) throws Exception {
-		FakePlayer player = player(helper, "backpack_core_install");
-		com.mechaniciancombat.screen.BackpackModificationTableScreenHandler menu =
-				new com.mechaniciancombat.screen.BackpackModificationTableScreenHandler(
-						0, player.getInventory(), BlockPos.ZERO);
-		var sync = com.mechaniciancombat.screen.BackpackModificationTableScreenHandler.class
-				.getDeclaredMethod("syncTableState");
-		sync.setAccessible(true);
-		menu.getSlot(0).set(new ItemStack(ModRegistries.COMBAT_BACKPACK.get()));
-		sync.invoke(menu);
+		FakePlayer player = player(helper, "backpack_suit_data");
+		ItemStack heraldSuit = new ItemStack(ModRegistries.HERALD_UNDERSUIT.get());
+		com.mechaniciancombat.item.BackpackUpgradeData.installCore(heraldSuit);
+		com.mechaniciancombat.item.BackpackUpgradeData.setLauncherType(heraldSuit,
+				com.mechaniciancombat.item.BackpackUpgradeData.LauncherType.SUMMON_ANTENNA);
+		com.mechaniciancombat.item.BackpackUpgradeData.setGolemCapsule(heraldSuit, true);
+		GameTestFixtures.equipFullSuit(player, heraldSuit);
+		ItemStack active = com.mechaniciancombat.item.BackpackPlatform.stack(player);
+		helper.assertTrue(com.mechaniciancombat.item.BackpackUpgradeData.canUseLauncher(active)
+						&& com.mechaniciancombat.item.BackpackUpgradeData.launcherType(active)
+						== com.mechaniciancombat.item.BackpackUpgradeData.LauncherType.SUMMON_ANTENNA,
+				"suit data must unlock the Herald summon antenna launcher");
+		helper.assertTrue(com.mechaniciancombat.item.BackpackUpgradeData.canSummonGolems(active),
+				"Herald antenna plus golem capsule must enable golem summoning");
 
-		menu.getSlot(1).set(new ItemStack(ModRegistries.BACKPACK_CORE.get()));
-		sync.invoke(menu);
-		ItemStack backpack = menu.getSlot(0).getItem();
-		helper.assertTrue(com.mechaniciancombat.item.BackpackUpgradeData.hasCore(backpack),
-				"backpack table must install the core");
-
-		menu.getSlot(2).set(new ItemStack(ModRegistries.JUMP_BACKPACK_THRUSTER.get()));
-		sync.invoke(menu);
-		helper.assertTrue(com.mechaniciancombat.item.BackpackUpgradeData.canUseLauncher(backpack)
-						&& com.mechaniciancombat.item.BackpackUpgradeData.launcherType(backpack)
+		ItemStack striderSuit = new ItemStack(ModRegistries.STRIDER_UNDERSUIT.get());
+		com.mechaniciancombat.item.BackpackUpgradeData.installCore(striderSuit);
+		com.mechaniciancombat.item.BackpackUpgradeData.setLauncherType(striderSuit,
+				com.mechaniciancombat.item.BackpackUpgradeData.LauncherType.JUMP_THRUSTER);
+		com.mechaniciancombat.item.BackpackUpgradeData.setMissileBox(striderSuit, true);
+		GameTestFixtures.equipFullSuit(player, striderSuit);
+		ItemStack striderActive = com.mechaniciancombat.item.BackpackPlatform.stack(player);
+		helper.assertTrue(com.mechaniciancombat.item.BackpackUpgradeData.canUseLauncher(striderActive)
+						&& com.mechaniciancombat.item.BackpackUpgradeData.launcherType(striderActive)
 						== com.mechaniciancombat.item.BackpackUpgradeData.LauncherType.JUMP_THRUSTER,
-				"core must allow the jump thruster to be installed");
-
-		menu.getSlot(4).set(new ItemStack(ModRegistries.MISSILE_BOX.get()));
-		sync.invoke(menu);
-		helper.assertTrue(com.mechaniciancombat.item.BackpackUpgradeData.hasMissileBox(backpack)
-						&& com.mechaniciancombat.item.BackpackUpgradeData.canUseMissileBox(backpack),
-				"jump thruster must allow the missile box extension");
-		helper.assertTrue(menu.getSlot(3).mayPlace(
-						new ItemStack(ModRegistries.MISSILE_BOX.get())),
-				"both lower module slots must accept the missile box");
+				"Strider suit data must unlock the jump thruster launcher");
+		helper.assertTrue(com.mechaniciancombat.item.BackpackUpgradeData.hasMissileBox(striderActive),
+				"missile box state must persist on the suit controller");
 		helper.succeed();
 	}
 
 	@GameTest(template = "empty", timeoutTicks = 60)
 	public static void soulChainLinkTransfersDamageWhileActive(GameTestHelper helper) {
 		FakePlayer player = player(helper, "soul_chain_link");
-		ItemStack chest = new ItemStack(ModRegistries.MECHANICIAN_CHESTPLATE.get());
-		ArmorUpgradeData.setStoredPart(chest, ArmorPartItem.Kind.C3,
+		player.setOnGround(true);
+		GameTestFixtures.equipFullSuit(player,
+				ModRegistries.BINDER_UNDERSUIT.get());
+		ArmorUpgradeData.setSuitStoredPart(player, ArmorPartItem.Kind.C3,
 				new ItemStack(ModRegistries.SOUL_CHAIN.get()));
-		player.setItemSlot(EquipmentSlot.CHEST, chest);
 
 		net.minecraft.world.entity.monster.Zombie first =
 				net.minecraft.world.entity.EntityType.ZOMBIE.create(helper.getLevel());
@@ -266,13 +259,15 @@ public final class Module3And4GameTests {
 				"starting chain hit must transfer damage to the linked target");
 
 		float firstHealth = first.getHealth();
+		com.mechaniciancombat.SoulAnchorMarks.mark(second, player);
 		first.invulnerableTime = 0;
 		second.invulnerableTime = 0;
 		second.hurt(player.damageSources().playerAttack(player), 4.0F);
 		helper.assertTrue(first.getHealth() < firstHealth,
-				"damage taken by a linked target must transfer back while the link is active");
-		helper.assertTrue(com.mechaniciancombat.SoulChainAbility.LINK_TICKS == 100,
-				"soul chain link must last 5 seconds");
+				"marked linked target damage must transfer back while C3 is installed");
+		helper.assertTrue(reflectedInt(com.mechaniciancombat.SoulChainAbility.class,
+						"SOUL_BIND_DURATION_TICKS") == 60,
+				"r1614 soul bind must last 3 seconds");
 		helper.succeed();
 	}
 
@@ -308,15 +303,13 @@ public final class Module3And4GameTests {
 	public static void soulAnchorRequiresC3AndT1(GameTestHelper helper) {
 		FakePlayer player = player(helper, "soul_anchor_gate");
 		player.setOnGround(true);
-		ItemStack chest = new ItemStack(ModRegistries.MECHANICIAN_CHESTPLATE.get());
-		ItemStack legs = new ItemStack(ModRegistries.MECHANICIAN_LEGGINGS.get());
-		player.setItemSlot(EquipmentSlot.CHEST, chest);
-		player.setItemSlot(EquipmentSlot.LEGS, legs);
+		GameTestFixtures.equipFullSuit(player,
+				ModRegistries.BINDER_UNDERSUIT.get());
 		helper.assertTrue(!com.mechaniciancombat.SoulAnchorSkillService.isAvailable(player),
 				"soul anchor must be locked without C3/T1 modules");
-		ArmorUpgradeData.setStoredPart(chest, ArmorPartItem.Kind.C3,
+		ArmorUpgradeData.setSuitStoredPart(player, ArmorPartItem.Kind.C3,
 				new ItemStack(ModRegistries.SOUL_CHAIN.get()));
-		ArmorUpgradeData.setStoredPart(legs, ArmorPartItem.Kind.T1,
+		ArmorUpgradeData.setSuitStoredPart(player, ArmorPartItem.Kind.T1,
 				new ItemStack(ModRegistries.SOUL_ANCHOR_PART.get()));
 		helper.assertTrue(com.mechaniciancombat.SoulAnchorSkillService.isAvailable(player),
 				"soul anchor must unlock with C3 + T1 installed");
@@ -327,37 +320,76 @@ public final class Module3And4GameTests {
 	@GameTest(template = "empty", timeoutTicks = 200)
 	public static void recipeEditorWritesAndReloadsDatapack(GameTestHelper helper) throws Exception {
 		var server = helper.getLevel().getServer();
-		com.google.gson.JsonObject recipe = new com.google.gson.JsonObject();
-		recipe.addProperty("type", "minecraft:crafting_shapeless");
-		recipe.addProperty("category", "misc");
-		com.google.gson.JsonArray ingredients = new com.google.gson.JsonArray();
-		com.google.gson.JsonObject ingredient = new com.google.gson.JsonObject();
-		ingredient.addProperty("item", "minecraft:oak_planks");
-		ingredients.add(ingredient);
-		recipe.add("ingredients", ingredients);
-		com.google.gson.JsonObject result = new com.google.gson.JsonObject();
-		result.addProperty("item", "minecraft:stick");
-		result.addProperty("count", 2);
-		recipe.add("result", result);
-
+		FakePlayer player = player(helper, "recipe_editor_write");
+		server.getPlayerList().getOps().add(
+				new net.minecraft.server.players.ServerOpListEntry(
+						player.getGameProfile(), 4, false));
+		RecipeEditorScreenHandler menu =
+				new RecipeEditorScreenHandler(0, player.getInventory());
+		player.containerMenu = menu;
+		helper.assertTrue(player.getServer() == server,
+				"fake player must resolve the GameTest server");
+		helper.assertTrue(player.hasPermissions(2),
+				"recipe editor test player must be opped");
+		helper.assertTrue(player.containerMenu == menu,
+				"recipe editor menu must be active on the test player");
+		menu.getSlot(0).set(new ItemStack(
+				net.minecraft.world.item.Items.OAK_PLANKS));
+		menu.getSlot(RecipeEditorScreenHandler.CRAFTING_RESULT_SLOT)
+				.set(new ItemStack(net.minecraft.world.item.Items.STICK));
 		String recipeId = "gametest_" + UUID.randomUUID().toString().substring(0, 8);
-		RecipeEditorScreenHandler.applyRecipe(server, RecipeEditorScreenHandler.PAGE_CRAFTING,
-				recipeId, recipe);
+		menu.handleAction(player,
+				new com.mechaniciancombat.net.RecipeEditorActionPayload(
+						com.mechaniciancombat.net.RecipeEditorActionPayload.ACTION_SAVE,
+						RecipeEditorScreenHandler.PAGE_CRAFTING, false,
+						recipeId, 0.0F, 200));
 
 		java.nio.file.Path root = server.getWorldPath(
-				net.minecraft.world.level.storage.LevelResource.DATAPACK_DIR).resolve("tkgun_live");
+				net.minecraft.world.level.storage.LevelResource.DATAPACK_DIR)
+				.resolve("mechaniciancombat_live");
 		java.nio.file.Path file = root.resolve("data").resolve("tkgun_custom")
 				.resolve("recipe").resolve(recipeId + ".json");
 		helper.assertTrue(java.nio.file.Files.isRegularFile(file),
 				"recipe json must be written to the live datapack");
+		String saved = java.nio.file.Files.readString(file,
+				java.nio.charset.StandardCharsets.UTF_8);
+		com.google.gson.JsonObject json =
+				com.google.gson.JsonParser.parseString(saved).getAsJsonObject();
+		helper.assertTrue("minecraft:crafting_shapeless".equals(
+						json.get("type").getAsString()),
+				"saved recipe must use the selected crafting page type");
 		helper.assertTrue(java.nio.file.Files.isRegularFile(root.resolve("pack.mcmeta")),
 				"datapack metadata must exist");
-		helper.assertTrue(server.getPackRepository().getSelectedIds().contains("file/tkgun_live"),
+		helper.assertTrue(server.getPackRepository().getSelectedIds()
+						.contains("file/mechaniciancombat_live"),
 				"live datapack must be enabled");
 
 		// 清理，避免污染后续测试存档。
 		java.nio.file.Files.deleteIfExists(file);
+		server.getPlayerList().deop(player.getGameProfile());
 		helper.succeed();
+	}
+
+	private static void toggleHelmet(ServerPlayer player) {
+		try {
+			var toggle = com.mechaniciancombat.ArmorHelmetController.class
+					.getDeclaredMethod("toggle", ServerPlayer.class);
+			toggle.setAccessible(true);
+			toggle.invoke(null, player);
+		} catch (ReflectiveOperationException error) {
+			throw new AssertionError("cannot invoke ArmorHelmetController.toggle", error);
+		}
+	}
+
+	private static int reflectedInt(Class<?> owner, String name) {
+		try {
+			var field = owner.getDeclaredField(name);
+			field.setAccessible(true);
+			return field.getInt(null);
+		} catch (ReflectiveOperationException error) {
+			throw new AssertionError("missing constant " + owner.getSimpleName() + "." + name,
+					error);
+		}
 	}
 
 	private Module3And4GameTests() {

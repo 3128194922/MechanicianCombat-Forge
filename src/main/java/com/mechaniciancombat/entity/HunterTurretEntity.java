@@ -95,6 +95,10 @@ public final class HunterTurretEntity extends Entity implements GeoEntity {
 		this.ownerUuid = ownerUuid;
 	}
 
+	public void setOwnerUUID(UUID ownerUuid) {
+		setOwnerUuid(ownerUuid);
+	}
+
 	public UUID getOwnerUuid() {
 		return ownerUuid;
 	}

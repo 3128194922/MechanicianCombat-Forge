@@ -10,8 +10,16 @@ public final class CombatRollHook {
 			(int) Math.ceil(ROLL_FAST_FOCUS_SECONDS * 20.0D);
 	public static final int ROLL_DURATION =
 			animationTicks("roll", ROLL_FALLBACK_TICKS) + ANIMATION_END_HOLD_TICKS;
+	/**
+	 * Holds the roll animation tail for one extra tick so vanilla has time to
+	 * expose resumed movement input before the recovery branch is selected.
+	 */
+	public static final int ROLL_END_MOVE_PROBE_TICKS = 1;
+	public static final int ROLL_STATE_TICKS = ROLL_DURATION + ROLL_END_MOVE_PROBE_TICKS;
 	public static final int ROLL_TO_IDLE_TICKS =
 			animationTicks("roll_to_idle", 3) + ANIMATION_END_HOLD_TICKS;
+	public static final int FOCUS_ROLL_RUN_TICKS =
+			animationTicks("focus-roll-run", 13) + ANIMATION_END_HOLD_TICKS;
 
 	private static int animationTicks(String animation, int fallback) {
 		String path = "assets/tkgun/animations/entity/bowgun_rig.animation.json";
@@ -26,14 +34,15 @@ public final class CombatRollHook {
 					.get("animation_length").getAsDouble();
 			return Math.max(1, (int) Math.ceil(length * 20.0D));
 		} catch (Throwable throwable) {
-			TkGun.LOGGER.warn("[tkgun] 读取 `{}` 动画长度失败，状态退回 {} tick：{}",
+			TkGun.LOGGER.warn("[mechaniciancombat] 读取 `{}` 动画长度失败，状态退回 {} tick：{}",
 					animation, fallback, throwable.toString());
 			return fallback;
 		}
 	}
 
 	public static boolean isInstalled() {
-		return net.minecraftforge.fml.ModList.get().isLoaded("combatroll");
+		return net.fabricmc.loader.api.FabricLoader.getInstance()
+				.isModLoaded("combat_roll");
 	}
 
 	public static void register() {

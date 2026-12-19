@@ -7,7 +7,7 @@ modId="tkgun"
 version="${version}"
 displayName="MechanicianCombat"
 authors="codex (for slienceXUE)"
-description='''MechanicianCombat r1071 Forge 1.20.1 移植版（含 r1055/r1071 新增玩家动作与战斗反馈）。客户端、专服与玩法验收状态请见项目说明。'''
+description='''MechanicianCombat r1614 Forge 1.20.1 纯移植版（职业专精、空中坠击、推进器音效、装填修复与统一重炮图标）。客户端、专服与玩法验收状态请见项目说明。'''
 
 [[dependencies.tkgun]]
 modId="forge"

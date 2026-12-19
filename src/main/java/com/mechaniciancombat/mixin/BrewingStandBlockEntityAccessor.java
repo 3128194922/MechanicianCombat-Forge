@@ -1,26 +1,25 @@
 package com.mechaniciancombat.mixin;
 
-import net.minecraft.core.NonNullList;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.entity.BrewingStandBlockEntity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.core.NonNullList;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
 
-/** 读取/写入酿造台的私有字段，供自定义物品酿造使用。 */
 @Mixin(BrewingStandBlockEntity.class)
 public interface BrewingStandBlockEntityAccessor {
 	@Accessor("items")
-	NonNullList<ItemStack> tkgun$items();
+	NonNullList<ItemStack> mechaniciancombat$getInventory();
 
 	@Accessor("brewTime")
-	int tkgun$brewTime();
+	int mechaniciancombat$getBrewTime();
 
 	@Accessor("brewTime")
-	void tkgun$setBrewTime(int value);
+	void mechaniciancombat$setBrewTime(int ticks);
 
 	@Accessor("fuel")
-	int tkgun$fuel();
+	int mechaniciancombat$getFuel();
 
 	@Accessor("fuel")
-	void tkgun$setFuel(int value);
+	void mechaniciancombat$setFuel(int fuel);
 }

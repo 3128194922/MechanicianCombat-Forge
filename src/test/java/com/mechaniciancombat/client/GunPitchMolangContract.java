@@ -11,80 +11,67 @@ import java.nio.charset.StandardCharsets;
 public final class GunPitchMolangContract {
     private static double pitch;
     public static void main(String[] args) throws Exception {
-        MolangParser.INSTANCE.setValue("query.tkgun_head_x_rotation", () -> pitch);
-        MolangParser.INSTANCE.setValue("query.tkgun_body_x_rotation", () -> pitch);
-        // r611 的新枪（静谧风暴 / 枢德之裁）用标准 query.head_x_rotation 写胸部俯仰。
         MolangParser.INSTANCE.setValue("query.head_x_rotation", () -> pitch);
         MolangParser.INSTANCE.setValue("query.body_x_rotation", () -> pitch);
-        try (var stream = GunPitchMolangContract.class.getResourceAsStream(
-                "/assets/tkgun/animations/entity/bowgun_rig.animation.json")) {
-            if (stream == null) throw new AssertionError("missing bowgun animations");
-            JsonObject animations = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8))
-                    .getAsJsonObject().getAsJsonObject("animations");
-            for (String name : new String[]{"stand_shooting", "stand_shooting_hold"}) {
-                check(animations, name, null, 25, 5, -15);
-            }
-            for (String name : new String[]{"Focus_hold", "Focus_shooting", "Focus_shooting1",
-                    "Focus_shooting2", "Focus_shooting3", "Focus_shooting4", "Focus_shooting5",
-                    "Focus_shooting6", "Focus_shooting7", "Focus_shooting_extra",
-                    "Focus_shooting_upper", "Focus_shooting2_upper", "Focus_shooting3_upper",
-                    "Focus_shooting4_upper", "Focus_shooting5_upper", "Focus_shooting6_upper",
-                    "Focus_shooting7_upper"}) {
-                check(animations, name, null, 30, 0, -30);
-            }
-            check(animations, "Focus_ready", "1.0", 30, 0, -30);
-            check(animations, "Focus_ready_upper", "1.0", 30, 0, -30);
-            check(animations, "sliding_fast_ready", "0.625", 30, 0, -30);
-            check(animations, "rolling_fast_ready", "0.5", 30, 0, -30);
-            check(animations, "Focus_ready_hold", "0.0", 30, 0, -30);
-            for (String name : new String[]{"Focus_over_shooting", "Focus_over_shooting_upper"}) {
-                check(animations, name, "0.0", 30, 0, -30);
-                check(animations, name, "2.5", 20, 0, -20);
-            }
-        }
-        // 这两把枪的素材只带合并弹链段；蹲射逐发仍按 Focus_shooting..7 取名，
-        // 缺任何一段 GeckoLib 都会把骨骼复位成站立姿势（蹲射时人物一瞬间站起来）。
-        for (String file : new String[]{"abyssal_ancient_cannon_rig.animation.json",
-                "veritas_et_justitia_rig.animation.json"}) {
-            try (var stream = GunPitchMolangContract.class.getResourceAsStream(
-                    "/assets/tkgun/animations/entity/" + file)) {
-                if (stream == null) throw new AssertionError("missing animations: " + file);
-                JsonObject animations = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8))
+        String[] shared = {
+                "stand_shooting", "Focus_hold", "Focus_shooting_extra",
+                "Focus_shooting1", "Focus_shooting4", "Focus_shooting6",
+                "Focus_shooting7"
+        };
+        for (String variant : new String[]{"bowgun", "abyssal_ancient_cannon",
+                "veritas_et_justitia"}) {
+            String path = "/assets/tkgun/animations/entity/" + variant
+                    + "_rig.animation.json";
+            JsonObject animations;
+            try (var stream = GunPitchMolangContract.class.getResourceAsStream(path)) {
+                if (stream == null) throw new AssertionError("missing animations: " + path);
+                animations = JsonParser.parseReader(
+                                new InputStreamReader(stream, StandardCharsets.UTF_8))
                         .getAsJsonObject().getAsJsonObject("animations");
-                for (String name : new String[]{"Focus_hold", "Focus_shooting", "Focus_shooting1",
-                        "Focus_shooting2", "Focus_shooting3", "Focus_shooting4", "Focus_shooting5",
-                        "Focus_shooting6", "Focus_shooting7", "Focus_shooting_extra"}) {
-                    check(animations, name, null, 30, 0, -30);
-                }
-                check(animations, "Focus_ready_upper", "1.0", 30, 0, -30);
             }
+            for (String name : shared) {
+                check(animations, name, null);
+            }
+            check(animations, "Focus_ready", "0.0");
+            check(animations, "Focus_over_shooting", "0.0");
+            check(animations, "Focus_over_shooting", "2.5");
         }
         System.out.println("GunPitchMolangContract: pitch expressions follow input");
     }
 
-    private static void check(JsonObject animations, String name, String key,
-                              double low, double level, double high) throws Exception {
-        var rotation = animations.getAsJsonObject(name).getAsJsonObject("bones")
-                .getAsJsonObject("chest").get("rotation");
+    private static void check(JsonObject animations, String name, String key)
+            throws Exception {
+        JsonObject clip = animations.getAsJsonObject(name);
+        if (clip == null) {
+            throw new AssertionError("missing animation " + name);
+        }
+        JsonObject bones = clip.getAsJsonObject("bones");
+        JsonObject chest = bones == null ? null : bones.getAsJsonObject("chest");
+        if (chest == null || !chest.has("rotation")) {
+            throw new AssertionError(name + " has no chest rotation");
+        }
+        var rotation = chest.get("rotation");
         JsonArray values;
         if (key == null) {
             if (rotation.isJsonArray()) {
                 values = rotation.getAsJsonArray();
             } else {
-                values = rotation.getAsJsonObject().entrySet().iterator()
-                        .next().getValue().getAsJsonArray();
+                var selected = rotation.getAsJsonObject().entrySet().iterator()
+                        .next().getValue();
+                values = selected.isJsonObject() && selected.getAsJsonObject().has("vector")
+                        ? selected.getAsJsonObject().getAsJsonArray("vector")
+                        : selected.getAsJsonArray();
             }
         } else {
             var keyed = rotation.getAsJsonObject();
             var selected = keyed.has(key) ? keyed.get(key)
                     : keyed.entrySet().iterator().next().getValue();
-            values = selected.getAsJsonArray();
+            values = selected.isJsonObject() && selected.getAsJsonObject().has("vector")
+                    ? selected.getAsJsonObject().getAsJsonArray("vector")
+                    : selected.getAsJsonArray();
         }
         var first = values.get(0);
-        if (!first.isJsonPrimitive()
-                || !first.getAsString().contains("query.body_x_rotation")) {
-            // Upstream r1235 made some transition clips static; only clips that
-            // still declare a pitch expression are exercised here.
+        if (!first.isJsonPrimitive() || !first.getAsString().contains("query.")) {
             return;
         }
         var expression = MolangParser.parseExpression(first.getAsString());

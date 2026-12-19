@@ -4,74 +4,193 @@ import com.mechaniciancombat.TkGun;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 
-/** 雷锤第一人称动画解析；只读服务端状态，不改玩法。 */
+/** Resolves server-authoritative Thunder Hammer state into FPA clips. */
 public final class ThunderHammerFirstPersonState {
 	public record Snapshot(String animation, long revision, double speed) {
 	}
 
-	private static volatile Snapshot snapshot = new Snapshot("idle", 0L, 1.0D);
+	private static volatile Snapshot snapshot =
+			new Snapshot("idle", 0L, 1.0D);
 	private static volatile double animationTick;
+	private static int runTransitionUntil = -1;
+	private static int runBackIdleUntil = -1;
+	private static boolean wasRunning;
+	private static int runStartTick = -1;
+	private static int runBackIdleCooldownUntil = -1;
+	private static int gallopEnterUntil = -1;
+	private static int gallopExitUntil = -1;
+	private static boolean wasGalloping;
+	private static boolean gallopFromRun;
+	private static boolean gallopToRun;
+	/** Authored idle_to_run length: 0.25 s = 5 client ticks. */
+	private static final int RUN_ENTRY_TICKS = 5;
+	private static final int GALLOP_ENTRY_TICKS = 5;
+	private static final int GALLOP_EXIT_TICKS = 8;
+	private static final int GALLOP_RUN_TICKS = 3;
 
 	public static Snapshot resolve(LocalPlayer player) {
 		int id = player.getId();
 		GunClientState.Entry gun = GunClientState.get(id);
-		SoulAnchorSkillClientState.Entry anchor = SoulAnchorSkillClientState.get(id);
+		SoulAnchorSkillClientState.Entry anchor =
+				SoulAnchorSkillClientState.get(id);
 		if (anchor != null && anchor.swordSkill()) {
 			String name = SoulAnchorSkillClientState.animationName(id);
 			if (name != null) {
+				resetRunBridges();
 				return new Snapshot(name, anchor.revision(), 1.0D);
+			}
+		}
+		if (SoulAnchorSkillClientState.postSwordDragActive(id)) {
+			if (player.onGround()) {
+				SoulAnchorSkillClientState.clearPostSwordDrag(id);
+			} else {
+				String name = "chain_drag_sword_hammer";
+				resetRunBridges();
+				return new Snapshot(name, gun == null ? 0L : gun.shotSeq,
+						1.0D);
 			}
 		}
 		long revision = gun == null ? 0L : gun.shotSeq;
 		String name;
-		if (gun != null && gun.state == TkGun.State.MELEE) {
+		boolean movingInput = player.onGround()
+				&& (TkGunClient.hasMovementInput(id) || TkGunClient.isMoving(id));
+		boolean earlyExitMelee = gun != null && gun.state == TkGun.State.MELEE
+				&& (gun.meleeReturning || gun.thunderHammerExReturning)
+				&& movingInput
+				&& gun.total > 0 && gun.total - gun.elapsed <= 2;
+		boolean earlyExitLanding = gun != null && gun.state == TkGun.State.IDLE
+				&& movingInput
+				&& TkGunClient.ticks() < gun.kineticSwordLandingIdleUntil
+				&& gun.kineticSwordLandingIdleUntil - TkGunClient.ticks() <= 2;
+		if (gun != null && gun.state == TkGun.State.MELEE && !earlyExitMelee) {
 			int step = Math.max(1, Math.min(4, gun.shotIndex));
 			if (gun.thunderHammerExReturning) {
 				name = gun.thunderHammerExStage <= 2
-						? "GH_ATK_1_back-idle" : "GS_ATK_EX_stage4_back-idle";
+						? "GH_ATK_1_back-idle"
+						: "GS_ATK_EX_stage4_back-idle";
 			} else if (gun.thunderHammerExHolding) {
 				name = TkGun.thunderHammerExEntryAnimation(step);
 			} else if (gun.thunderHammerExAttack) {
-				name = TkGun.thunderHammerExAttackAnimation(gun.thunderHammerExStage);
+				name = TkGun.thunderHammerExAttackAnimation(
+						gun.thunderHammerExStage);
 			} else {
 				name = gun.meleeReturning
-						? "GH_ATK_" + step + "_back-idle" : "GH_ATK_" + step;
+						? "GH_ATK_" + step + "_back-idle"
+						: "GH_ATK_" + step;
+			}
+		} else if (gun != null && gun.state == TkGun.State.FALL_ATTACK) {
+			resetRunBridges(gun.kineticSwordRunJump);
+			if (player.onGround()
+					&& !GunClientState.isMeleeJumpThrusterActive(id)) {
+				name = "GH-EX_ATK_fall_slam";
+			} else {
+				name = gun.kineticSwordRunJump ? "GS_run_fall-attack" : "fall-attack";
 			}
 		} else if (gun != null && gun.state == TkGun.State.SKILL_JUMP) {
-			name = player.getDeltaMovement().y > 0.01D ? "jump" : "fall";
+			resetRunBridges(gun.kineticSwordRunJump);
+			name = GunClientState.thunderHammerJumpAnimation(
+					id, gun.kineticSwordRunJump);
 		} else if (gun != null && gun.state == TkGun.State.IDLE
-				&& TkGunClient.ticks() < gun.kineticSwordLandingIdleUntil) {
+				&& player.onGround()
+				&& TkGunClient.ticks() < gun.kineticSwordLandingIdleUntil
+				&& !earlyExitLanding) {
+			resetRunBridges(gun.kineticSwordLandingFromRunJump);
 			name = "fall_back-idle";
 		} else if (!player.onGround()) {
-			boolean running = player.isSprinting() || TkGunClient.hasMovementInput(id);
+			boolean running = player.isSprinting()
+					|| GunClientState.dashing(id)
+					|| TkGunClient.hasMovementInput(id);
+			resetRunBridges(running);
 			name = player.getDeltaMovement().y > 0.01D
-					? (running ? "GS_run_jump" : "jump")
-					: (running ? "GS_run_fall" : "fall");
+					? running ? "GS_run_jump" : "jump"
+					: running ? "GS_run_fall" : "fall";
 		} else {
 			String walk = TkGunClient.walkAnimation(id);
-			boolean moving = TkGunClient.isMoving(id) || TkGunClient.hasMovementInput(id);
+			boolean hasInput = TkGunClient.hasMovementInput(id);
+			boolean moving = TkGunClient.isMoving(id) || hasInput;
 			boolean sprintInput = player.isSprinting();
 			Minecraft client = Minecraft.getInstance();
-			if (player == client.player) {
-				sprintInput = sprintInput || client.options.keySprint.isDown();
+			boolean localPlayer = player == client.player;
+			boolean dashActive = GunClientState.dashing(id);
+			double runThreshold = wasRunning ? 0.18D : 0.25D;
+			boolean running = (!localPlayer || hasInput) && moving
+					&& dashActive
+					&& (sprintInput
+							|| "run".equals(walk)
+							|| player.getDeltaMovement().horizontalDistance() >= runThreshold);
+			boolean wasRunningBefore = wasRunning;
+			boolean gallopWanted = !player.isShiftKeyDown()
+					&& !running
+					&& GunClientState.dashing(id);
+			int nowTicks = TkGunClient.ticks();
+			if (gallopWanted && !wasGalloping) {
+				gallopEnterUntil = nowTicks
+						+ (wasRunningBefore
+								? GALLOP_RUN_TICKS
+								: GALLOP_ENTRY_TICKS);
+				gallopFromRun = wasRunningBefore;
+				gallopExitUntil = -1;
+			} else if (!gallopWanted && wasGalloping) {
+				gallopExitUntil = nowTicks
+						+ (running ? GALLOP_RUN_TICKS
+								: GALLOP_EXIT_TICKS);
+				gallopToRun = running;
+				gallopEnterUntil = -1;
 			}
-			boolean running = moving && (sprintInput || "run".equals(walk)
-					|| player.getDeltaMovement().horizontalDistance() >= 0.25D);
-			if (running) {
-				name = "GS_run";
-			} else if (walk != null && walk.startsWith("walk_")) {
+			wasGalloping = gallopWanted;
+			if (running && !wasRunning) {
+				runStartTick = nowTicks;
+				runBackIdleUntil = -1;
+				runTransitionUntil = nowTicks + RUN_ENTRY_TICKS;
+			}
+			if (!running && wasRunning) {
+				runTransitionUntil = -1;
+				if (runStartTick >= 0
+						&& nowTicks - runStartTick >= 3
+						&& nowTicks >= runBackIdleCooldownUntil) {
+					runBackIdleUntil = nowTicks + 6;
+					runBackIdleCooldownUntil = nowTicks + 8;
+				}
+				runStartTick = -1;
+			}
+			wasRunning = running;
+			if (gallopWanted) {
+				name = TkGunClient.ticks() < gallopEnterUntil
+						? gallopFromRun
+								? "GS_run_to_idle-gallop"
+								: "idle_to_idle-gallop"
+						: "idle-gallop";
+			} else if (running) {
+				name = TkGunClient.ticks() < gallopExitUntil
+						&& gallopToRun
+						? "idle-gallop_to_run"
+						: TkGunClient.ticks() < runTransitionUntil
+								? "idle_to_run" : "GS_run";
+			} else if ((!localPlayer || hasInput)
+					&& walk != null && walk.startsWith("walk_")) {
 				name = "GS_" + walk;
+			} else if (TkGunClient.ticks() < gallopExitUntil
+					&& !gallopToRun) {
+				name = "idle-gallop_to_idle";
+			} else if (TkGunClient.ticks() < runBackIdleUntil) {
+				name = "GS_run_back-idle";
 			} else {
 				name = "idle";
 			}
 		}
-		double speed = name.startsWith("GS_walk_") || "GS_run".equals(name)
-				? TkGunClient.walkAnimationSpeed(id) : 1.0D;
+		double speed = name.startsWith("GS_walk_")
+				|| "GS_run".equals(name)
+				? TkGunClient.walkAnimationSpeed(id)
+				: (TkGun.isThunderHammerSlamAnimation(name)
+						&& MeleeImpactClientState.thunderHammerHitstopActive()
+						&& ThunderHammerParticleEvents.isStage34ImpactReached(player)
+						? 0.08D : 1.0D);
 		return new Snapshot(name, revision, speed);
 	}
 
 	public static void update(Snapshot value) {
-		snapshot = value == null ? new Snapshot("idle", 0L, 1.0D) : value;
+		snapshot = value == null
+				? new Snapshot("idle", 0L, 1.0D) : value;
 	}
 
 	public static String animationName() {
@@ -92,6 +211,30 @@ public final class ThunderHammerFirstPersonState {
 
 	public static double animationTick() {
 		return animationTick;
+	}
+
+	public static void reset() {
+		snapshot = new Snapshot("idle", 0L, 1.0D);
+		animationTick = 0.0D;
+		ThunderHammerParticleEvents.clear();
+		resetRunBridges();
+	}
+
+	private static void resetRunBridges() {
+		resetRunBridges(false);
+	}
+
+	private static void resetRunBridges(boolean keepSprintPose) {
+		runTransitionUntil = -1;
+		runBackIdleUntil = -1;
+		wasRunning = keepSprintPose;
+		gallopEnterUntil = -1;
+		gallopExitUntil = -1;
+		wasGalloping = false;
+		gallopFromRun = false;
+		gallopToRun = false;
+		runStartTick = keepSprintPose ? TkGunClient.ticks() - 3 : -1;
+		runBackIdleCooldownUntil = -1;
 	}
 
 	private ThunderHammerFirstPersonState() {

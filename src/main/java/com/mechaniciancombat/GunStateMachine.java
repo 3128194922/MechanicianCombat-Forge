@@ -6,7 +6,9 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.phys.Vec3;
+
 import java.util.UUID;
 
 /**
@@ -29,7 +31,16 @@ import java.util.UUID;
 public final class GunStateMachine {
 	/** 翻滚之后的"加速冲刺"持续 tick（用户 2026-10-16："持续个 3 秒呗…相当于获得一个加速爆发冲刺"）。 */
 	public static final int DASH_TICKS = 60;
+	/** Veritas keeps its dash reward 30% longer than other guns. */
+	public static final double VERITAS_DASH_DURATION_MULTIPLIER = 1.30D;
+	/** A completed slide adds this much speed-only buff after the current dash ends. */
 	public static final int SLIDE_SPEED_BOOST_EXTENSION_TICKS = 40;
+	/**
+	 * 冲刺时的移速加成（乘算：**+50% 总移速**）。
+	 *
+	 * <p>2026-10-17 用户："将翻滚后的速度加成提升至 50%"（原来是 +30%）。
+	 */
+	public static final double DASH_SPEED_BONUS = 0.50D;
 	/** 两次闪避（翻滚/滑铲）间隔小于这个 tick = **连锁** → 之后闪避键失效。 */
 	public static final int DODGE_CHAIN_WINDOW = 40;
 	/**
@@ -42,27 +53,103 @@ public final class GunStateMachine {
 	public static final double ROLL_DETECT_SPEED = 0.55D;
 	/** 连锁之后闪避键失效的 tick。 */
 	public static final int DODGE_LOCK_TICKS = 60;
-	/** 翻滚奖励：原版“速度”效果等级与时长（3 秒）。 */
-	public static final int DASH_SPEED_AMPLIFIER = 1;
+	/** 冲刺加速用的属性修饰符 id（同一份，反复加/删）。 */
+	private static final ResourceLocation DASH_MODIFIER = TkGun.id("roll_dash");
+	/** 闪避/冲刺期间免击退属性修饰符 id。 */
+	private static final ResourceLocation DODGE_DASH_KB_RESIST_MODIFIER =
+			TkGun.id("dodge_dash_knockback_resistance");
+	private static final ResourceLocation DODGE_DASH_EXPLOSION_KB_RESIST_MODIFIER =
+			TkGun.id("dodge_dash_explosion_knockback_resistance");
 	/** "散热期间跳不起来"用的属性修饰符 id（同一份，反复加/删）。 */
-	private static final UUID NO_JUMP_MODIFIER = UUID.fromString("994132e1-6d79-4c1c-a8d5-46f96b11ef05");
+	private static final ResourceLocation NO_JUMP_MODIFIER = TkGun.id("overheat_no_jump");
+	private static final ResourceLocation GUN_STEP_MODIFIER = TkGun.id("gun_step_height");
 
-	// ---------------------------------------------------------------- 状态表（问这里，别在调用点写 if）
+	// ---------------------------------------------------------------- 状态表（统一收口到 TkGun.State 语义谓词）
 
 	/**
 	 * 这个状态里**能不能扣扳机**。
-	 * 翻滚/滑铲（用户："翻滚途中肯定不能开枪"）、过热、以及摆姿势/换弹期间都不行。
+	 * 翻滚/滑铲、过热、装填、近战和技能动作期间均不允许开火。
 	 */
 	public static boolean canFire(TkGun.State state) {
-		return switch (state) {
-			case ROLL, SLIDE, SLIDE_READY, OVERHEAT, RELOAD, OVER, MELEE, SKILL_JUMP, FALL_ATTACK, FALL_ATTACK_RECOVERY, FORTRESS_SKILL_LOAD, FORTRESS_SKILL_READY_GATHER, FORTRESS_SKILL_GATHER, FORTRESS_SKILL_HIT -> false;
-			default -> true;          // Includes roll recovery: firing interrupts the transition.
-		};
+		return state != null && !state.blocksFire();
 	}
 
-	/** 返回需要由服务端主动压制移动的状态；专注移动锁由客户端输入 mixin 负责。 */
+	/** 这个状态里能不能主动装填（不考虑过热/正在装填窗口）。 */
+	public static boolean canReload(TkGun.State state) {
+		return state != null && !state.blocksReload();
+	}
+
+	/** 这个状态本身是否锁定右键瞄准输入（不含时间锁 aimLockUntil/dashUntil/overheatUntil）。 */
+	public static boolean blocksAimInput(TkGun.State state) {
+		return state != null && state.blocksAimInput();
+	}
+
+	/** 这个状态是否阻止进入专注模式。 */
+	public static boolean blocksFocus(TkGun.State state) {
+		return state != null && (state == TkGun.State.MELEE || state.isSkillAirborne());
+	}
+
+	/**
+	 * 统一的闪避（Alt）动作状态门槛，服务端与客户端共用同一规则：
+	 * <ul>
+	 *   <li>{@code AIM*} 过门 / 翻滚 / 滑铲 / 空中技能：一律不允许；</li>
+	 *   <li>{@code MELEE}：仅允许冲刺攻击收势阶段打断。</li>
+	 * </ul>
+	 */
+	public static boolean blocksDodge(TkGun.State state, boolean dashMeleeRecovery,
+									  long elapsedTicks) {
+		if (state == null) {
+			return false;
+		}
+		if (state.blocksDodgeUnconditionally()) {
+			return true;
+		}
+		return state == TkGun.State.MELEE && !dashMeleeRecovery;
+	}
+
+	/**
+	 * Authoritative server-side movement lock check covering overheat, stationary
+	 * focus stances (excluding AIM_SLIDE forward glide), and mortar stances.
+	 */
 	public static boolean movementLocked(TkGun.State state) {
-		return state == TkGun.State.OVERHEAT;
+		return state == TkGun.State.OVERHEAT
+				|| TkGun.State.isAiming(state)
+				|| state.isMortar();
+	}
+
+	public static boolean movementLocked(TkGunServer.PState st, long now) {
+		if (st == null) {
+			return false;
+		}
+		if (st.state == TkGun.State.OVERHEAT || st.state.isMortar()) {
+			return true;
+		}
+		if (st.state == TkGun.State.AIM_SLIDE && now < st.slideFastFocusUntil) {
+			// Preserve authored slide-to-focus forward glide inertia.
+			return false;
+		}
+		if (st.state.isRolling() || st.state.isSliding()) {
+			return false;
+		}
+		return st.deployed || TkGun.State.isAiming(st.state);
+	}
+
+	/** Only the ATK_3 active swing owns the player. Hold and hold-over stages allow movement. */
+	public static void tickAtk3MovementLock(ServerPlayer player, TkGunServer.PState st) {
+		if (st.state != TkGun.State.MELEE || st.meleeCombo != 3
+				|| st.meleeDashAttack || st.meleeReturning
+				|| st.meleeAtk3MainEnded || st.meleeHoldOver
+				|| st.meleeInputHeld) {
+			return;
+		}
+		player.setSprinting(false);
+		player.zza = 0.0F;
+		player.xxa = 0.0F;
+		Vec3 velocity = player.getDeltaMovement();
+		if (Math.abs(velocity.x) > 1.0E-7D || Math.abs(velocity.z) > 1.0E-7D) {
+			player.setDeltaMovement(0.0D, velocity.y, 0.0D);
+			player.hurtMarked = true;
+		}
 	}
 
 	// 缓慢效果只绑定退出专注和过热；专注期间的移动输入由 FocusMovementLockMixin 清零。
@@ -75,130 +162,185 @@ public final class GunStateMachine {
 	// ---------------------------------------------------------------- 每 tick 的规则落实
 
 	/**
-	 * 过热期"不可移动"：把水平速度按住（原版没有"禁止移动"的开关，只能每 tick 压速度）。
-	 * 顺便取消疾跑 —— 不然玩家能靠疾跑硬顶出去。
+	 * Server-side authoritative movement damping for Overheat, Focus, and Mortar.
+	 * Brakes low-speed horizontal movement without modifying GENERIC_MOVEMENT_SPEED
+	 * (keeping vanilla FOV stable and Combat Roll's speed predicate unblocked),
+	 * while leaving AIM_SLIDE inertia, Combat Roll dashes, and vertical gravity intact.
 	 */
 	public static void tickImmovable(ServerPlayer player, TkGunServer.PState st, long now) {
-		if (!movementLocked(st.state)) {
+		if (!movementLocked(st, now)) {
 			return;
 		}
-		// ⚠️ 2026-10-17 用户："翻滚打断相关功能未实现" —— 这条"过热不可移动"每 tick 把水平速度压到 12%，
-		//    而 combat_roll 的翻滚就是"给一下水平冲刺"→ 那一下被压掉，看着就是"按了翻滚没反应/没打断"。
-		//    所以：**玩家此刻在被高速推着（>0.35 格/tick，疾跑才 0.28）= 正在翻滚 → 不压速度**。
-		//    （`tickAll` 里那条"高速位移兜底"会同时把状态切成 ROLL 并打断过热/退门动画。）
-		// 冲刺加成还在（`dashUntil` 未到）也算"这是翻滚带来的速度"，同样不压。
-		if (st.state == TkGun.State.ROLL || now < st.dashUntil
+		// 冲刺加成还在（`dashUntil` 未到）或水平速度达到翻滚检测阈值时，不压速度以免掐掉翻滚打断。
+		if (now < st.dashUntil
 				|| player.getDeltaMovement().horizontalDistance() > ROLL_DETECT_SPEED) {
 			return;
 		}
 		player.setSprinting(false);
+		player.zza = 0.0F;
+		player.xxa = 0.0F;
 		Vec3 v = player.getDeltaMovement();
 		Vec3 flat = new Vec3(v.x, 0.0D, v.z);
-		if (flat.length() > 0.02D) {
+		double len = flat.length();
+		if (len > 0.02D) {
 			Vec3 damped = flat.scale(0.12D);
 			player.setDeltaMovement(damped.x, v.y, damped.z);
+			player.hurtMarked = true;
+		} else if (len > 1.0E-4D && player.onGround()) {
+			player.setDeltaMovement(0.0D, v.y, 0.0D);
 			player.hurtMarked = true;
 		}
 	}
 
-	/**
-	 * 翻滚后的加速改为原版“速度”药水效果。
-	 *
-	 * <p>不再改写 {@code MOVEMENT_SPEED} 属性，也不强制疾跑：这样不会产生“硬直加速”，
-	 * 翻滚结束后玩家按 W 就是正常的药水加速移动。
-	 */
-	public static boolean tickDash(Player player, TkGunServer.PState st, long now) {
-		boolean dashActive = now < st.dashUntil || now < st.speedBoostUntil;
-		boolean syncChanged = dashActive != st.dashSyncActive;
-		st.dashSyncActive = dashActive;
-		if (!dashActive) {
-			st.dodgeSpeedApplied = false;
-		}
-		return syncChanged;
+	/** Idempotent temporary attribute modifier helper; prevents duplicate-modifier crashes. */
+	public static void syncTemporaryModifier(AttributeInstance attr, ResourceLocation id,
+											 double value,
+											 AttributeModifier.Operation op,
+											 boolean want) {
+		syncTemporaryModifier(attr,
+				com.mechaniciancombat.util.AttributeIds.uuid(id),
+				id.toString(), value, op, want);
 	}
 
-	/** Extend only the movement bonus once for each completed slide. */
-	public static void extendSpeedBoostAfterSlide(ServerPlayer player, TkGunServer.PState st, long now) {
-		if (st.slideBoostApplied) return;
-		st.slideBoostApplied = true;
-		st.speedBoostUntil = Math.max(now, Math.max(st.dashUntil, st.speedBoostUntil))
-				+ SLIDE_SPEED_BOOST_EXTENSION_TICKS;
-		int duration = (int) Math.max(1L, st.speedBoostUntil - now);
-		player.addEffect(new net.minecraft.world.effect.MobEffectInstance(
-				net.minecraft.world.effect.MobEffects.MOVEMENT_SPEED,
-				duration, DASH_SPEED_AMPLIFIER,
-				false, true, true));
-		st.dodgeSpeedApplied = true;
+	public static void syncTemporaryModifier(AttributeInstance attr, UUID uuid,
+											 double value,
+											 AttributeModifier.Operation op,
+											 boolean want) {
+		syncTemporaryModifier(attr, uuid, uuid.toString(), value, op, want);
 	}
 
-	/** 兼容旧调用：现在加速来自药水效果，这里只停止强制疾跑。 */
-	public static void clearDash(Player player) {
-		if (player != null) {
-			player.setSprinting(false);
-		}
-	}
-
-	/** 收枪/进专注/切动作时清掉本次翻滚给的速度效果。 */
-	public static void clearDash(Player player, TkGunServer.PState st) {
-		if (player == null) {
-			return;
-		}
-		player.setSprinting(false);
-		if (st != null && st.dodgeSpeedApplied) {
-			net.minecraft.world.effect.MobEffectInstance effect =
-					player.getEffect(net.minecraft.world.effect.MobEffects.MOVEMENT_SPEED);
-			if (effect != null && effect.getAmplifier() == DASH_SPEED_AMPLIFIER) {
-				player.removeEffect(net.minecraft.world.effect.MobEffects.MOVEMENT_SPEED);
-			}
-			st.dodgeSpeedApplied = false;
-		}
-	}
-
-	/** 确认这次是后滚时，撤销可能已经发放的速度效果与加速窗口。 */
-	public static void cancelDodgeSpeed(ServerPlayer player, TkGunServer.PState st) {
-		st.dashUntil = 0L;
-		st.speedBoostUntil = 0L;
-		st.dashSyncActive = false;
-		if (st.dodgeSpeedApplied) {
-			player.removeEffect(net.minecraft.world.effect.MobEffects.MOVEMENT_SPEED);
-			st.dodgeSpeedApplied = false;
-		}
-		player.setSprinting(false);
-	}
-
-	/**
-	 * **散热（过热）期间屏蔽跳跃**（用户 2026-10-17："在散热状态下屏蔽跳跃键"）。
-	 *
-	 * <p>做法：把<b>跳跃强度属性</b>按成 0（`ADD_MULTIPLIED_TOTAL` 加 -100%）—— 这是原版自己那套
-	 * 跳跃数值链，**客户端预测也跟着变**，所以玩家这边根本跳不起来，不需要服务端每 tick 拉位置回来
-	 * （那种"橡皮筋"做法会抖）。窗口 = {@code overheatUntil} 之前（过热动画 + 之后还在散热的那段）。
-	 */
-	public static void tickNoJump(ServerPlayer player, TkGunServer.PState st, long now) {
-		AttributeInstance attr = player.getAttribute(Attributes.JUMP_STRENGTH);
+	private static void syncTemporaryModifier(AttributeInstance attr,
+											 UUID uuid, String name,
+											 double value,
+											 AttributeModifier.Operation op,
+											 boolean want) {
 		if (attr == null) {
 			return;
 		}
-		boolean want = now < st.overheatUntil;
-		boolean has = attr.getModifier(NO_JUMP_MODIFIER) != null;
+		boolean has = attr.getModifier(uuid) != null;
 		if (want && !has) {
-			attr.addTransientModifier(new AttributeModifier(NO_JUMP_MODIFIER, "tkgun.overheat_no_jump", -1.0D,
-					AttributeModifier.Operation.MULTIPLY_TOTAL));
+			attr.addTransientModifier(new AttributeModifier(
+					uuid, name, value, op));
 		} else if (!want && has) {
-			attr.removeModifier(NO_JUMP_MODIFIER);
+			attr.removeModifier(uuid);
 		}
 	}
 
-	/** 下线/收回枪时清掉"跳不起来"（不然会留在身上）。 */
-	public static void clearNoJump(Player player) {
-		AttributeInstance attr = player.getAttribute(Attributes.JUMP_STRENGTH);
-		if (attr != null && attr.getModifier(NO_JUMP_MODIFIER) != null) {
-			attr.removeModifier(NO_JUMP_MODIFIER);
+	/** 是否处于闪避动作或闪避后的冲刺加速窗口内（免疫击退）。 */
+	public static boolean isDodgeOrDashKnockbackImmune(TkGunServer.PState st, long now) {
+		if (st == null) {
+			return false;
 		}
+		return st.state.isDodgeMotion()
+				|| st.state == TkGun.State.AIM_SLIDE
+				|| st.state == TkGun.State.AIM_ROLL
+				|| now < st.dashUntil
+				|| now < st.speedBoostUntil
+				|| st.armorDodgeBoostActive
+				|| st.kineticSwordDodgeBoost;
+	}
+
+	/** 翻滚后的"加速冲刺"：`dashUntil` 之前给移速加成，过了就摘掉；闪避冲刺期间同步免疫击退。 */
+	public static boolean tickDash(Player player, TkGunServer.PState st, long now) {
+		// dashUntil still owns dodge timing. speedBoostUntil only extends the
+		// movement modifier after a completed slide and must not revive roll,
+		// aim-lock, fast-focus, or dodge-window semantics.
+		boolean want = now < st.dashUntil || now < st.speedBoostUntil
+				|| st.armorDodgeBoostActive || st.kineticSwordDodgeBoost;
+		// Broadcast only the authoritative dodge window. Keeping dashSyncActive
+		// tied to speedBoostUntil would make clients retain aim locks after the
+		// actual dash expired.
+		boolean dashActive = now < st.dashUntil
+				|| st.armorDodgeBoostActive || st.kineticSwordDodgeBoost;
+		boolean knockbackImmune = isDodgeOrDashKnockbackImmune(st, now);
+		boolean syncChanged = dashActive != st.dashSyncActive;
+		st.dashSyncActive = dashActive;
+		syncTemporaryModifier(
+				player.getAttribute(Attributes.MOVEMENT_SPEED),
+				DASH_MODIFIER, DASH_SPEED_BONUS,
+				AttributeModifier.Operation.MULTIPLY_TOTAL, want);
+		syncTemporaryModifier(
+				player.getAttribute(Attributes.KNOCKBACK_RESISTANCE),
+				DODGE_DASH_KB_RESIST_MODIFIER, 1.0D,
+				AttributeModifier.Operation.ADDITION, knockbackImmune);
+		return syncChanged;
+	}
+
+	public static int dashTicksFor(ServerPlayer player) {
+		return TkGunServer.isVeritasMainHand(player)
+				? (int) Math.round(DASH_TICKS * VERITAS_DASH_DURATION_MULTIPLIER)
+				: DASH_TICKS;
+	}
+
+	/** Applies the one-time two-second speed extension for a completed slide. */
+	public static void extendSpeedBoostAfterSlide(ServerPlayer player,
+												 TkGunServer.PState st, long now) {
+		if (st.slideBoostApplied) {
+			return;
+		}
+		st.slideBoostApplied = true;
+		long currentEnd = Math.max(now, Math.max(st.dashUntil, st.speedBoostUntil));
+		st.speedBoostUntil = currentEnd + SLIDE_SPEED_BOOST_EXTENSION_TICKS;
+		TkGun.LOGGER.info("[mechaniciancombat] 滑铲完成 -> 加速效果延长 {} tick（仅移速，原截止 {}）玩家={}",
+				SLIDE_SPEED_BOOST_EXTENSION_TICKS, currentEnd, player.getName().getString());
+	}
+
+	/** 下线/收回枪时清干净（不然加速与免击退会留在身上）。 */
+	public static void clearDash(Player player) {
+		syncTemporaryModifier(
+				player.getAttribute(Attributes.MOVEMENT_SPEED),
+				DASH_MODIFIER, DASH_SPEED_BONUS,
+				AttributeModifier.Operation.MULTIPLY_TOTAL, false);
+		syncTemporaryModifier(
+				player.getAttribute(Attributes.KNOCKBACK_RESISTANCE),
+				DODGE_DASH_KB_RESIST_MODIFIER, 1.0D,
+				AttributeModifier.Operation.ADDITION, false);
+	}
+
+	/**
+	 * **持武器期间屏蔽原版跳跃**（空格路由至武器技能或自定义战斗跳跃）。
+	 *
+	 * <p>做法：将 {@code GENERIC_JUMP_STRENGTH} 通过 {@code ADD_MULTIPLIED_TOTAL -1.0} 归零，
+	 * 客户端预测同步生效，无橡皮筋回拉。离线或死亡时由 {@link #clearNoJump} / {@link #clearAllModifiers} 清理。
+	 */
+	public static void tickNoJump(ServerPlayer player, TkGunServer.PState st, long now) {
+		syncTemporaryModifier(
+				player.getAttribute(Attributes.JUMP_STRENGTH),
+				NO_JUMP_MODIFIER, -1.0D,
+				AttributeModifier.Operation.MULTIPLY_TOTAL,
+				TkGun.holdingGun(player));
+	}
+
+	/** 下线/死亡时清掉“屏蔽跳跃”修饰符。 */
+	public static void clearNoJump(Player player) {
+		syncTemporaryModifier(
+				player.getAttribute(Attributes.JUMP_STRENGTH),
+				NO_JUMP_MODIFIER, -1.0D,
+				AttributeModifier.Operation.MULTIPLY_TOTAL, false);
 	}
 
 	/** While carrying the gun and moving, raise step height from 0.6 to 1.0 block. */
 	public static void tickGunStepHeight(ServerPlayer player) {
-		player.setMaxUpStep(TkGun.holdingGun(player) ? 1.0F : 0.6F);
+		syncTemporaryModifier(
+				player.getAttribute(net.minecraftforge.common.ForgeMod.STEP_HEIGHT_ADDITION.get()),
+				GUN_STEP_MODIFIER, 0.5D,
+				AttributeModifier.Operation.ADDITION,
+				TkGun.holdingGun(player));
+	}
+
+	/** 下线/死亡时清掉持枪跨步修饰符。 */
+	public static void clearGunStepHeight(Player player) {
+		syncTemporaryModifier(
+				player.getAttribute(net.minecraftforge.common.ForgeMod.STEP_HEIGHT_ADDITION.get()),
+				GUN_STEP_MODIFIER, 0.5D,
+				AttributeModifier.Operation.ADDITION, false);
+	}
+
+	/** 一次性清除所有由状态机管理的属性修饰符（断线/死亡清理用）。 */
+	public static void clearAllModifiers(Player player) {
+		clearDash(player);
+		clearNoJump(player);
+		clearGunStepHeight(player);
 	}
 
 	/**
@@ -213,8 +355,42 @@ public final class GunStateMachine {
 	 */
 	public static boolean onDodgeStarted(ServerPlayer player, TkGunServer.PState st, long now,
 									 boolean roll) {
-		boolean backward = roll && st.rollRequestBackward;
-		st.rollRequestBackward = false;
+		if (TkGun.isBasicCombatWeapon(player)) {
+			if (st.kineticSwordDodgeBoost) {
+				TkGun.LOGGER.info(
+						"[mechaniciancombat] Melee dodge boost active -> dodge denied player={}",
+						player.getName().getString());
+				return true;
+			}
+			st.lastDodgeAt = now;
+			st.lastDodgeKind = 0;
+			st.dashUntil = 0L;
+			st.speedBoostUntil = 0L;
+			st.slideBoostApplied = false;
+			st.dodgeLockUntil = 0L;
+			st.dodgeBlockUntil = 0L;
+			st.fallbackRollReadyAt = 0L;
+			if (st.rollRequestBackward) {
+				st.kineticSwordDodgeBoost = false;
+				st.conditionDodgeWeapon = "";
+				st.meleeDodgeIdleSince = 0L;
+				clearDash(player);
+				player.setSprinting(false);
+				TkGun.LOGGER.info(
+						"[mechaniciancombat] Melee backward dodge -> displacement only, no sprint boost player={}",
+						player.getName().getString());
+				return false;
+			}
+			st.kineticSwordDodgeBoost = true;
+			st.meleeDodgeIdleSince = 0L;
+			st.conditionDodgeWeapon =
+					TkGun.definition(player).id().toString();
+			TkGun.LOGGER.info(
+					"[mechaniciancombat] Melee dodge -> movement-bound +{}% speed player={}",
+					(int) (DASH_SPEED_BONUS * 100),
+					player.getName().getString());
+			return false;
+		}
 		// ⚠️ 同一次翻滚会**两次**走到这里：combat_roll 的事件 + 我们"翻滚键包"那条路（2026-10-25 补的）。
 		//    不加这道闸，第二次会被判成"连锁闪避"→ 反而给玩家套上 3 秒闪避锁（自己坑自己）。
 		if (st.lastDodgeAt == now) {
@@ -230,29 +406,16 @@ public final class GunStateMachine {
 		st.slideBoostApplied = false;
 		// **翻滚 / 滑铲交替循环**：1 = 刚翻滚（下次 Alt 走滑铲），2 = 刚滑铲（下次重新翻滚）。
 		st.lastDodgeKind = roll ? 1 : 2;
-		if (backward) {
-			// 后滚只保留位移：不给速度效果，也不开加速窗口（否则会被当成疾跑继续转向）。
-			st.dashUntil = 0L;
-			player.setSprinting(false);
-		} else {
-			st.dashUntil = now + DASH_TICKS;
-			player.addEffect(new net.minecraft.world.effect.MobEffectInstance(
-					net.minecraft.world.effect.MobEffects.MOVEMENT_SPEED,
-					DASH_TICKS, DASH_SPEED_AMPLIFIER, false, true, true));
-		}
+		int dashTicks = dashTicksFor(player);
+		st.dashUntil = now + dashTicks;
 		if (chained) {
 			st.dodgeLockUntil = now + DODGE_LOCK_TICKS;
-			TkGun.LOGGER.info("[tkgun] 连锁闪避 -> 闪避键失效 {} tick 玩家={}", DODGE_LOCK_TICKS,
+			TkGun.LOGGER.info("[mechaniciancombat] 连锁闪避 -> 闪避键失效 {} tick 玩家={}", DODGE_LOCK_TICKS,
 					player.getName().getString());
 		}
-		if (backward) {
-			TkGun.LOGGER.info("[tkgun] 闪避（{}）-> 后滚，仅位移不给速度玩家={}",
-					chained ? "连锁" : "单次", player.getName().getString());
-		} else {
-			TkGun.LOGGER.info("[tkgun] 闪避（{}）-> 速度药水 {} tick（等级 {}）玩家={}",
-					chained ? "连锁" : "单次", DASH_TICKS, DASH_SPEED_AMPLIFIER + 1,
-					player.getName().getString());
-		}
+		TkGun.LOGGER.info("[mechaniciancombat] 闪避（{}）-> 加速冲刺 {} tick（+{}% 移速）玩家={}",
+				chained ? "连锁" : "单次", dashTicks,
+				(int) (DASH_SPEED_BONUS * 100), player.getName().getString());
 		return false;
 	}
 

@@ -20,10 +20,13 @@ public final class SoulAnchorKineticAssetContract {
 				null,
 				new String[]{"idle", "GS_run", "GS_walk_front", "GS_walk_back",
 						"GS_walk_left", "GS_walk_right", "jump", "fall",
-						"roll", "roll_to_idle",
+						"GS_run_jump", "GS_run_fall",
 						"GS_ATK_1", "GS_ATK_2", "GS_ATK_3", "GS_ATK_4", "GS_ATK_5", "GS_ATK_6",
+						"GS_ATK_2-5", "GS_ATK_3-5", "GS_ATK_4-5",
+						"GS_ATK_6_EX", "GS_ATK_6_EX2", "GS_ATK_6_EX3",
 						"GS_ATK_1_back-idle", "GS_ATK_2_back-idle", "GS_ATK_3_back-idle",
 						"GS_ATK_4_back-idle", "GS_ATK_5_back-idle", "GS_ATK_6_back-idle",
+						"GS_ATK_6_EX3_back-idle", "fall_back-idle", "run_fall_back-idle",
 						"chain_ready_sword", "chain_throw_sword", "chain_drag_sword",
 						"chain_drag_sword_fall"});
 		// GS_walk_* 片段里保留了枪械的 fire/shells 通道（GeckoLib 会忽略不存在的骨骼），

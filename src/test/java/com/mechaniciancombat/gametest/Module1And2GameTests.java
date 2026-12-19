@@ -47,14 +47,26 @@ public final class Module1And2GameTests {
 		if (lifetime <= 0) {
 			throw new AssertionError("war banner lifetime must be positive, got " + lifetime);
 		}
-		if (TkGun.WAR_BANNER_COOLDOWN_TICKS < lifetime) {
-			throw new AssertionError("war banner cooldown (" + TkGun.WAR_BANNER_COOLDOWN_TICKS
+		int cooldown = serverIntConstant("WAR_BANNER_COOLDOWN_TICKS");
+		int skillTicks = serverIntConstant("WAR_BANNER_SKILL_TICKS");
+		if (cooldown < lifetime) {
+			throw new AssertionError("war banner cooldown (" + cooldown
 					+ ") is shorter than its lifetime (" + lifetime + ")");
 		}
-		if (TkGun.WAR_BANNER_SKILL_TICKS <= 0) {
+		if (skillTicks <= 0) {
 			throw new AssertionError("war banner cast window must be positive");
 		}
 		helper.succeed();
+	}
+
+	private static int serverIntConstant(String name) {
+		try {
+			var field = TkGunServer.class.getDeclaredField(name);
+			field.setAccessible(true);
+			return field.getInt(null);
+		} catch (ReflectiveOperationException error) {
+			throw new AssertionError("missing TkGunServer constant " + name, error);
+		}
 	}
 
 	/** 猎矛部署：地面右键应当成功，并留下"部署中"状态。 */

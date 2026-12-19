@@ -1,6 +1,7 @@
 package com.mechaniciancombat.client.rig;
 
 import com.mechaniciancombat.TkGun;
+import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.RenderType;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -64,11 +65,12 @@ public class BowgunAirflowLayer extends GeoRenderLayer<BowgunRig> {
 			// 位置/朝向交给 GeckoLib 自个儿的 renderCube，和枪件走同一条路，不会跑偏。
 			GeoCube swapped = new GeoCube(requantify(cube.quads()), cube.pivot(), cube.rotation(),
 					cube.size(), cube.inflate(), cube.mirror());
-			this.renderer.renderCube(poseStack, swapped, buffer2, packedLight, packedOverlay, 1.0F, 1.0F, 1.0F, 1.0F);
+			this.renderer.renderCube(poseStack, swapped, buffer2, packedLight,
+					OverlayTexture.NO_OVERLAY, 1.0F, 1.0F, 1.0F, 1.0F);
 		}
 		if (!logged) {
 			logged = true;
-			TkGun.LOGGER.info("[tkgun] 气流层已接管 {}（贴图 tkgun:textures/entity/bowgun_airflow.png，160x32 / 5 帧）",
+			TkGun.LOGGER.info("[mechaniciancombat] 气流层已接管 {}（贴图 mechaniciancombat:textures/entity/bowgun_airflow.png，160x32 / 5 帧）",
 					bone.getName());
 		}
 	}

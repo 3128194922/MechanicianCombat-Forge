@@ -2,21 +2,22 @@ package com.mechaniciancombat;
 
 import com.mechaniciancombat.item.ArmorPartItem;
 import com.mechaniciancombat.item.ArmorUpgradeData;
-import com.mechaniciancombat.net.ArmorAbilityPayload;
+import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import com.mechaniciancombat.net.ModNetwork;
-import net.minecraft.ChatFormatting;
-import net.minecraft.network.chat.Component;
-import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
-import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.tags.DamageTypeTags;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.network.chat.Component;
 
-/** Mechanician 胸甲模块提供的运行时效果（C1 图腾、C2 护盾）。 */
+/** Runtime effects supplied by modules installed in the Mechanician chestplate. */
 public final class ArmorAbilities {
 	public static final int SHIELD_COOLDOWN_TICKS = 40;
 	public static final int SHIELD_DEPLETED_COOLDOWN_TICKS = 600;
@@ -24,126 +25,290 @@ public final class ArmorAbilities {
 	public static final int SHIELD_RECHARGE_INTERVAL_TICKS = 100;
 	public static final int SHIELD_RECHARGE_KILLS = 3;
 	public static final int TOTEM_COOLDOWN_TICKS = 1200;
+	private static final int BOOT_RETRO_MAX_TICKS = 40;
+	private static final double BOOT_RETRO_BASE_HEIGHT = 3.0D;
+	private static final double BOOT_RETRO_MAX_HEIGHT = 8.0D;
+	private static final double BOOT_RETRO_TARGET_VY = -0.22D;
+	private static final double BOOT_RETRO_DAMP_ALPHA = 0.38D;
+	private static final float BOOT_RETRO_MIN_FALL_DISTANCE = 3.5F;
+	private static final int BOOT_LAND_FALL_IMMUNITY_TICKS = 4;
+	private static final java.util.Map<java.util.UUID, Long> BOOT_RETRO_UNTIL =
+			new java.util.HashMap<>();
+	private static final java.util.Map<java.util.UUID, Long> BOOT_FALL_IMMUNE_UNTIL =
+			new java.util.HashMap<>();
 
 	private ArmorAbilities() {
 	}
 
-	public static void register() {
-		net.minecraftforge.common.MinecraftForge.EVENT_BUS.addListener(ArmorAbilities::onLivingHurt);
-		net.minecraftforge.common.MinecraftForge.EVENT_BUS.addListener(ArmorAbilities::onLivingDeath);
-		net.minecraftforge.common.MinecraftForge.EVENT_BUS.addListener(
-				(net.minecraftforge.event.TickEvent.ServerTickEvent event) -> {
-					if (event.phase != net.minecraftforge.event.TickEvent.Phase.END
-							|| event.getServer() == null) {
-						return;
-					}
-					boolean send = event.getServer().getTickCount() % 10 == 0;
-					for (ServerPlayer player : event.getServer().getPlayerList().getPlayers()) {
-						boolean changed = tickShieldRecovery(player);
-						if (send || changed) {
-							sendSnapshot(player);
-						}
-					}
-				});
+	/** True when the player wears Mechanician Boots with the F1 thruster module installed. */
+	public static boolean hasBootThruster(Player player) {
+		if (player == null) {
+			return false;
+		}
+		return ArmorUpgradeData.hasSuitPart(
+				player, ArmorPartItem.Kind.F1);
 	}
 
-	private static void onLivingHurt(net.minecraftforge.event.entity.living.LivingHurtEvent event) {
-		if (event.getAmount() <= 0.0F || !(event.getEntity() instanceof ServerPlayer player)
-				|| event.getSource().is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY)) {
-			return;
+	public static boolean isBootSlowFallActive(ServerPlayer player) {
+		if (player == null || !hasBootThruster(player)) {
+			return false;
+		}
+		Long until = BOOT_RETRO_UNTIL.get(player.getUUID());
+		return until != null && player.level().getGameTime() < until;
+	}
+
+	public static void register() {
+		ServerLivingEntityEvents.ALLOW_DAMAGE.register(
+				ArmorAbilities::allowDamage);
+		ServerLivingEntityEvents.ALLOW_DEATH.register(
+				ArmorAbilities::allowDeath);
+		ServerLivingEntityEvents.AFTER_DEATH.register(
+				ArmorAbilities::recoverShieldCharge);
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			boolean send = server.getTickCount() % 10 == 0;
+			for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+				boolean changed = tickShieldRecovery(player);
+				changed |= tickBootThrusterSafety(player);
+				if (send || changed) {
+					sendSnapshot(player);
+				}
+			}
+		});
+	}
+
+	/**
+	 * Physics-based F1 boot thruster retro-burn landing cushion:
+	 * <ol>
+	 *   <li>Trigger height scales adaptively with downward speed (3..8 blocks)
+	 *       so even terminal-velocity falls get a clean 0.4-0.6 s retro-burn.</li>
+	 *   <li>Smoothly damps vertical velocity toward -0.22 blocks/tick with zero
+	 *       fall damage and no vanilla Slow Falling potion icon/floatiness.</li>
+	 *   <li>Extinguishes immediately on touchdown with a radial airwave ring.</li>
+	 * </ol>
+	 */
+	private static boolean tickBootThrusterSafety(ServerPlayer player) {
+		long now = player.level().getGameTime();
+		java.util.UUID id = player.getUUID();
+		Long activeUntil = BOOT_RETRO_UNTIL.get(id);
+		boolean installed = hasBootThruster(player);
+		if (activeUntil != null) {
+			boolean landed = player.onGround() || player.isInWater();
+			if (!installed || !player.isAlive() || landed || now >= activeUntil) {
+				BOOT_RETRO_UNTIL.remove(id);
+				if (installed && landed) {
+					player.fallDistance = 0.0F;
+					BOOT_FALL_IMMUNE_UNTIL.put(id, now + BOOT_LAND_FALL_IMMUNITY_TICKS);
+					if (player.onGround()) {
+						spawnBootLandingAirwave(player);
+					}
+				}
+				return true;
+			}
+			// Active retro-burn: smoothly brake toward safe touchdown speed,
+			// keep fallDistance zeroed, and emit downwash flames every 2 ticks.
+			player.fallDistance = 0.0F;
+			net.minecraft.world.phys.Vec3 vel = player.getDeltaMovement();
+			if (vel.y < BOOT_RETRO_TARGET_VY) {
+				double dampedY = net.minecraft.util.Mth.lerp(
+						BOOT_RETRO_DAMP_ALPHA, vel.y, BOOT_RETRO_TARGET_VY);
+				player.setDeltaMovement(vel.x, dampedY, vel.z);
+				player.hurtMarked = true;
+			}
+			return false;
+		}
+		if (!installed || !player.isAlive() || player.isSpectator()
+				|| player.onGround() || player.isInWater()
+				|| player.isInLava() || player.onClimbable()
+				|| player.isFallFlying() || player.getAbilities().flying
+				|| player.isPassenger()
+				|| TkGunServer.isJumpBackpackActive(player)) {
+			return false;
+		}
+		net.minecraft.world.phys.Vec3 vel = player.getDeltaMovement();
+		if (vel.y >= -0.15D || player.fallDistance <= BOOT_RETRO_MIN_FALL_DISTANCE) {
+			return false;
+		}
+		// Adaptive lead height: 3.0 blocks for gentle falls, up to 8.0 blocks at terminal speed.
+		double speedExtra = Math.max(0.0D, (-vel.y) - 0.8D) * 2.5D;
+		double triggerHeight = net.minecraft.util.Mth.clamp(
+				BOOT_RETRO_BASE_HEIGHT + speedExtra,
+				BOOT_RETRO_BASE_HEIGHT, BOOT_RETRO_MAX_HEIGHT);
+		net.minecraft.world.phys.Vec3 start = player.position();
+		net.minecraft.world.phys.Vec3 end = start.subtract(0.0D, triggerHeight, 0.0D);
+		net.minecraft.world.phys.BlockHitResult hit = player.serverLevel().clip(
+				new net.minecraft.world.level.ClipContext(
+						start, end,
+						net.minecraft.world.level.ClipContext.Block.COLLIDER,
+						net.minecraft.world.level.ClipContext.Fluid.NONE,
+						player));
+		if (hit.getType() != net.minecraft.world.phys.HitResult.Type.BLOCK) {
+			return false;
+		}
+		BOOT_RETRO_UNTIL.put(id, now + BOOT_RETRO_MAX_TICKS);
+		BOOT_FALL_IMMUNE_UNTIL.put(id, now + BOOT_RETRO_MAX_TICKS);
+		player.fallDistance = 0.0F;
+		double initialY = Math.max(vel.y * 0.45D, -0.55D);
+		if (initialY > vel.y) {
+			player.setDeltaMovement(vel.x, initialY, vel.z);
+			player.hurtMarked = true;
+		}
+		ServerLevel world = player.serverLevel();
+		world.playSound(null, player.getX(), player.getY(), player.getZ(),
+				net.minecraft.sounds.SoundEvent.createVariableRangeEvent(TkGun.SND_VENT),
+				SoundSource.PLAYERS, 0.75F, 1.25F);
+		return true;
+	}
+
+	private static void spawnBootLandingAirwave(ServerPlayer player) {
+		ServerLevel world = player.serverLevel();
+		double cx = player.getX();
+		double cy = player.getY() + 0.08D;
+		double cz = player.getZ();
+		int points = 12;
+		for (int i = 0; i < points; i++) {
+			double angle = (Math.PI * 2.0D * i) / points;
+			double dx = Math.cos(angle);
+			double dz = Math.sin(angle);
+			world.sendParticles(ParticleTypes.CLOUD,
+					cx + dx * 0.35D, cy, cz + dz * 0.35D,
+					0, dx * 0.16D, 0.02D, dz * 0.16D, 1.0D);
+		}
+		world.playSound(null, cx, cy, cz,
+				net.minecraft.sounds.SoundEvent.createVariableRangeEvent(TkGun.SND_VENT),
+				SoundSource.PLAYERS, 0.45F, 0.85F);
+	}
+
+	private static boolean allowDamage(
+			net.minecraft.world.entity.LivingEntity entity,
+			net.minecraft.world.damagesource.DamageSource source,
+			float amount) {
+		if (amount <= 0.0F || !(entity instanceof ServerPlayer player)) {
+			return true;
+		}
+		if (source.is(DamageTypeTags.IS_FALL) && hasBootThruster(player)) {
+			long now = player.level().getGameTime();
+			Long immuneUntil = BOOT_FALL_IMMUNE_UNTIL.get(player.getUUID());
+			if (isBootSlowFallActive(player)
+					|| (immuneUntil != null && now <= immuneUntil)) {
+				player.fallDistance = 0.0F;
+				return false;
+			}
+		}
+		if (source.is(DamageTypeTags.BYPASSES_SHIELD)) {
+			return true;
 		}
 		ItemStack chest = ArmorUpgradeData.equippedChestplate(player);
-		if (!ArmorUpgradeData.hasPart(chest, ArmorPartItem.Kind.C2)) {
-			return;
+		if (!ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C2)) {
+			return true;
 		}
 		long now = player.level().getGameTime();
+		int maxCharges = ArmorUpgradeData.maxShieldCharges(player);
+		int currentCharges = ArmorUpgradeData.shieldCharges(chest, maxCharges);
 		if (ArmorUpgradeData.shieldCooldownUntil(chest) > now
-				|| ArmorUpgradeData.shieldCharges(chest) <= 0) {
-			return;
+				|| currentCharges <= 0) {
+			return true;
 		}
-		int nextCharges = ArmorUpgradeData.shieldCharges(chest) - 1;
+
+		boolean chargedShield = ArmorUpgradeData.hasWardenSkill(
+				player, ArmorUpgradeData.WardenSkill.CHARGED_SHIELD);
+		int nextCharges = currentCharges - 1;
 		ArmorUpgradeData.setShieldCharges(chest, nextCharges);
 		if (nextCharges == 0) {
 			ArmorUpgradeData.setShieldRechargeKills(chest, 0);
 			ArmorUpgradeData.setShieldRechargeAt(chest, 0L);
 			ArmorUpgradeData.setShieldRechargeWindowUntil(chest,
-					now + SHIELD_RECHARGE_WINDOW_TICKS);
-			ArmorUpgradeData.setShieldCooldownUntil(chest,
-					now + SHIELD_DEPLETED_COOLDOWN_TICKS);
+					chargedShield ? now + SHIELD_RECHARGE_WINDOW_TICKS : 0L);
+			ArmorUpgradeData.setShieldCooldownUntil(
+					chest, now + SHIELD_DEPLETED_COOLDOWN_TICKS);
 		} else {
-			ArmorUpgradeData.setShieldCooldownUntil(chest, now + SHIELD_COOLDOWN_TICKS);
-			ArmorUpgradeData.setShieldRechargeAt(chest, now + SHIELD_RECHARGE_INTERVAL_TICKS);
+			ArmorUpgradeData.setShieldCooldownUntil(
+					chest, now + SHIELD_COOLDOWN_TICKS);
+			ArmorUpgradeData.setShieldRechargeAt(
+					chest, now + SHIELD_RECHARGE_INTERVAL_TICKS);
 		}
-		ServerLevel level = player.serverLevel();
-		level.playSound(null, player.getX(), player.getY(), player.getZ(),
-				SoundEvents.SHIELD_BLOCK, SoundSource.PLAYERS, 1.0F, 1.0F);
-		level.sendParticles(net.minecraft.core.particles.ParticleTypes.CRIT,
+		player.getCooldowns().addCooldown(
+				TkGunServer.PAULDRON_LEFT, SHIELD_COOLDOWN_TICKS);
+		ServerLevel world = player.serverLevel();
+		world.playSound(null, player.getX(), player.getY(), player.getZ(),
+				SoundEvents.SHIELD_BLOCK, SoundSource.PLAYERS,
+				1.0F, 1.0F);
+		world.sendParticles(ParticleTypes.CRIT,
 				player.getX() - Math.sin(Math.toRadians(player.getYRot())),
 				player.getY() + 1.25D,
 				player.getZ() + Math.cos(Math.toRadians(player.getYRot())),
 				10, 0.25D, 0.25D, 0.25D, 0.05D);
-		player.displayClientMessage(Component.translatable(nextCharges == 0
-						? "message.tkgun.shield_depleted"
-						: "message.tkgun.shield_blocked")
-				.withStyle(ChatFormatting.AQUA), true);
-		event.setCanceled(true);
+		String messageKey = nextCharges == 0
+				? (chargedShield
+						? "message.mechaniciancombat.shield_depleted"
+						: "message.mechaniciancombat.shield_depleted_basic")
+				: "message.mechaniciancombat.shield_blocked";
+		player.displayClientMessage(Component.translatable(messageKey), true);
 		sendSnapshot(player);
+		return false;
 	}
 
-	private static void onLivingDeath(net.minecraftforge.event.entity.living.LivingDeathEvent event) {
-		LivingEntity killed = event.getEntity();
-		if (killed instanceof ServerPlayer player) {
-			if (tryTotemSave(player)) {
-				event.setCanceled(true);
-				return;
-			}
-			return;
+	private static boolean allowDeath(
+			net.minecraft.world.entity.LivingEntity entity,
+			net.minecraft.world.damagesource.DamageSource source,
+			float amount) {
+		if (!(entity instanceof ServerPlayer player)) {
+			return true;
 		}
-		if (event.getSource().getEntity() instanceof ServerPlayer attacker) {
-			recoverShieldCharge(killed, attacker);
-		}
-	}
-
-	/** C1 不死图腾：冷却结束后抵消一次死亡。 */
-	private static boolean tryTotemSave(ServerPlayer player) {
 		ItemStack chest = ArmorUpgradeData.equippedChestplate(player);
-		if (!ArmorUpgradeData.hasPart(chest, ArmorPartItem.Kind.C1)) {
-			return false;
+		if (!ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C1)) {
+			return true;
 		}
 		long now = player.level().getGameTime();
 		if (ArmorUpgradeData.totemCooldownUntil(chest) > now) {
-			return false;
+			return true;
 		}
-		ArmorUpgradeData.setTotemCooldownUntil(chest, now + TOTEM_COOLDOWN_TICKS);
+
+		ArmorUpgradeData.setTotemCooldownUntil(
+				chest, now + TOTEM_COOLDOWN_TICKS);
+		player.getCooldowns().addCooldown(
+				TkGunServer.UNDYING_TOTEM_PART, TOTEM_COOLDOWN_TICKS);
 		player.setHealth(1.0F);
 		player.removeAllEffects();
-		player.addEffect(new MobEffectInstance(MobEffects.ABSORPTION, 100, 1));
-		player.addEffect(new MobEffectInstance(MobEffects.REGENERATION, 900, 1));
-		player.addEffect(new MobEffectInstance(MobEffects.FIRE_RESISTANCE, 800, 0));
-		ServerLevel level = player.serverLevel();
-		level.broadcastEntityEvent(player, (byte) 35);
-		level.playSound(null, player.getX(), player.getY(), player.getZ(),
-				SoundEvents.TOTEM_USE, SoundSource.PLAYERS, 1.0F, 1.0F);
-		player.displayClientMessage(Component.translatable("message.tkgun.totem_saved")
-				.withStyle(ChatFormatting.GOLD), true);
+		player.addEffect(new MobEffectInstance(
+				MobEffects.ABSORPTION, 100, 1));
+		player.addEffect(new MobEffectInstance(
+				MobEffects.REGENERATION, 900, 1));
+		player.addEffect(new MobEffectInstance(
+				MobEffects.FIRE_RESISTANCE, 800, 0));
+		ServerLevel world = player.serverLevel();
+		world.broadcastEntityEvent(player, (byte) 35);
+		world.playSound(null, player.getX(), player.getY(), player.getZ(),
+				SoundEvents.TOTEM_USE, SoundSource.PLAYERS,
+				1.0F, 1.0F);
+		player.displayClientMessage(
+				Component.translatable("message.mechaniciancombat.totem_saved"), true);
 		sendSnapshot(player);
-		return true;
+		return false;
 	}
 
-	private static void recoverShieldCharge(LivingEntity killed, ServerPlayer player) {
-		if (killed instanceof Player) {
+	private static void recoverShieldCharge(
+			net.minecraft.world.entity.LivingEntity killed,
+			net.minecraft.world.damagesource.DamageSource source) {
+		if (killed instanceof Player
+				|| !(source.getEntity() instanceof ServerPlayer player)) {
 			return;
 		}
 		ItemStack chest = ArmorUpgradeData.equippedChestplate(player);
-		if (!ArmorUpgradeData.hasPart(chest, ArmorPartItem.Kind.C2)) {
+		if (!ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C2)
+				|| !ArmorUpgradeData.hasWardenSkill(
+						player, ArmorUpgradeData.WardenSkill.CHARGED_SHIELD)) {
 			return;
 		}
-		if (ArmorUpgradeData.shieldCharges(chest) != 0) {
+		int maxCharges = ArmorUpgradeData.maxShieldCharges(player);
+		int charges = ArmorUpgradeData.shieldCharges(chest, maxCharges);
+		if (charges != 0) {
 			return;
 		}
 		long now = player.level().getGameTime();
-		if (ArmorUpgradeData.shieldCooldownUntil(chest) <= now
-				|| ArmorUpgradeData.shieldRechargeWindowUntil(chest) < now) {
+		if (ArmorUpgradeData.shieldCooldownUntil(chest) <= now) {
+			return;
+		}
+		if (ArmorUpgradeData.shieldRechargeWindowUntil(chest) < now) {
 			return;
 		}
 		int kills = ArmorUpgradeData.shieldRechargeKills(chest) + 1;
@@ -152,7 +317,7 @@ public final class ArmorAbilities {
 			ArmorUpgradeData.setShieldCooldownUntil(chest, 0L);
 			ArmorUpgradeData.setShieldRechargeAt(chest, 0L);
 			ArmorUpgradeData.setShieldRechargeWindowUntil(chest, 0L);
-			ArmorUpgradeData.setShieldCharges(chest, ArmorUpgradeData.MAX_SHIELD_CHARGES);
+			ArmorUpgradeData.setShieldCharges(chest, maxCharges);
 		} else {
 			ArmorUpgradeData.setShieldRechargeKills(chest, kills);
 		}
@@ -161,13 +326,19 @@ public final class ArmorAbilities {
 
 	private static boolean tickShieldRecovery(ServerPlayer player) {
 		ItemStack chest = ArmorUpgradeData.equippedChestplate(player);
-		if (!ArmorUpgradeData.hasPart(chest, ArmorPartItem.Kind.C2)) {
+		if (!ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C2)) {
 			return false;
 		}
-		int charges = ArmorUpgradeData.shieldCharges(chest);
+		int maxCharges = ArmorUpgradeData.maxShieldCharges(player);
+		int rawCharges = ArmorUpgradeData.shieldCharges(chest);
+		int charges = Math.min(rawCharges, maxCharges);
+		boolean changed = false;
+		if (rawCharges > maxCharges) {
+			ArmorUpgradeData.setShieldCharges(chest, maxCharges);
+			changed = true;
+		}
 		long now = player.level().getGameTime();
 		long cooldown = ArmorUpgradeData.shieldCooldownUntil(chest);
-		boolean changed = false;
 		if (cooldown > 0L && now >= cooldown) {
 			ArmorUpgradeData.setShieldCooldownUntil(chest, 0L);
 			changed = true;
@@ -177,12 +348,11 @@ public final class ArmorAbilities {
 				ArmorUpgradeData.setShieldRechargeKills(chest, 0);
 				ArmorUpgradeData.setShieldRechargeAt(chest, 0L);
 				ArmorUpgradeData.setShieldRechargeWindowUntil(chest, 0L);
-				ArmorUpgradeData.setShieldCharges(chest, ArmorUpgradeData.MAX_SHIELD_CHARGES);
-				return true;
+				ArmorUpgradeData.setShieldCharges(chest, maxCharges);
 			}
 			return changed;
 		}
-		if (charges >= ArmorUpgradeData.MAX_SHIELD_CHARGES) {
+		if (charges >= maxCharges) {
 			if (ArmorUpgradeData.shieldRechargeAt(chest) > 0L) {
 				ArmorUpgradeData.setShieldRechargeAt(chest, 0L);
 				changed = true;
@@ -191,7 +361,8 @@ public final class ArmorAbilities {
 		}
 		long rechargeAt = ArmorUpgradeData.shieldRechargeAt(chest);
 		if (rechargeAt <= 0L) {
-			ArmorUpgradeData.setShieldRechargeAt(chest, now + SHIELD_RECHARGE_INTERVAL_TICKS);
+			ArmorUpgradeData.setShieldRechargeAt(
+					chest, now + SHIELD_RECHARGE_INTERVAL_TICKS);
 			return true;
 		}
 		if (now >= rechargeAt) {
@@ -200,8 +371,9 @@ public final class ArmorAbilities {
 				nextCharges++;
 				ArmorUpgradeData.setShieldCharges(chest, nextCharges);
 			}
-			ArmorUpgradeData.setShieldRechargeAt(chest,
-					nextCharges < ArmorUpgradeData.MAX_SHIELD_CHARGES
+			ArmorUpgradeData.setShieldRechargeAt(
+					chest,
+					nextCharges < maxCharges
 							? now + SHIELD_RECHARGE_INTERVAL_TICKS : 0L);
 			changed = true;
 		}
@@ -211,17 +383,57 @@ public final class ArmorAbilities {
 	public static void sendSnapshot(ServerPlayer player) {
 		ItemStack chest = ArmorUpgradeData.equippedChestplate(player);
 		long now = player.level().getGameTime();
-		ModNetwork.send(player, new ArmorAbilityPayload(
-				ArmorUpgradeData.hasPart(chest, ArmorPartItem.Kind.C2),
-				ArmorUpgradeData.hasPart(chest, ArmorPartItem.Kind.C1),
-				ArmorUpgradeData.hasPart(chest, ArmorPartItem.Kind.C3),
-				ArmorUpgradeData.shieldCharges(chest),
+		int maxCharges = ArmorUpgradeData.maxShieldCharges(player);
+		ModNetwork.send(player, new com.mechaniciancombat.net.ArmorAbilityPayload(
+				ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C2),
+				ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C1),
+				ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C3),
+				isBootSlowFallActive(player),
+				ArmorUpgradeData.shieldCharges(chest, maxCharges),
 				ArmorUpgradeData.shieldRechargeKills(chest),
-				(int) Math.max(0, ArmorUpgradeData.shieldRechargeWindowUntil(chest) - now),
+				(int) Math.max(0,
+						ArmorUpgradeData.shieldRechargeWindowUntil(chest) - now),
 				(int) Math.max(0, ArmorUpgradeData.shieldCooldownUntil(chest) - now),
 				(int) Math.max(0, ArmorUpgradeData.totemCooldownUntil(chest) - now)));
 	}
 
+	/** Synchronizes chestplate shield charges after unlocking or clearing shield skills. */
+	public static void syncShieldCap(ServerPlayer player,
+			boolean refillIfReady) {
+		if (player == null) {
+			return;
+		}
+		ItemStack chest = ArmorUpgradeData.equippedChestplate(player);
+		if (chest.isEmpty()) {
+			return;
+		}
+		if (!ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C2)) {
+			ArmorUpgradeData.setShieldCharges(chest, 0);
+			ArmorUpgradeData.setShieldCooldownUntil(chest, 0L);
+			ArmorUpgradeData.setShieldRechargeAt(chest, 0L);
+			ArmorUpgradeData.setShieldRechargeKills(chest, 0);
+			ArmorUpgradeData.setShieldRechargeWindowUntil(chest, 0L);
+			return;
+		}
+		int maxCharges = ArmorUpgradeData.maxShieldCharges(player);
+		long now = player.level().getGameTime();
+		if (refillIfReady && ArmorUpgradeData.shieldCooldownUntil(chest) <= now) {
+			ArmorUpgradeData.setShieldCharges(chest, maxCharges);
+			ArmorUpgradeData.setShieldRechargeAt(chest, 0L);
+			return;
+		}
+		int current = ArmorUpgradeData.shieldCharges(chest);
+		if (current > maxCharges) {
+			ArmorUpgradeData.setShieldCharges(chest, maxCharges);
+		}
+		if (!ArmorUpgradeData.hasWardenSkill(
+				player, ArmorUpgradeData.WardenSkill.CHARGED_SHIELD)) {
+			ArmorUpgradeData.setShieldRechargeKills(chest, 0);
+			ArmorUpgradeData.setShieldRechargeWindowUntil(chest, 0L);
+		}
+	}
+
+	/** Clears every persistent cooldown/recharge gate on the equipped chestplate. */
 	public static void clearCooldowns(ServerPlayer player) {
 		ItemStack chest = ArmorUpgradeData.equippedChestplate(player);
 		if (chest.isEmpty()) {
@@ -232,8 +444,43 @@ public final class ArmorAbilities {
 		ArmorUpgradeData.setShieldRechargeAt(chest, 0L);
 		ArmorUpgradeData.setShieldRechargeKills(chest, 0);
 		ArmorUpgradeData.setShieldRechargeWindowUntil(chest, 0L);
-		if (ArmorUpgradeData.hasPart(chest, ArmorPartItem.Kind.C2)) {
-			ArmorUpgradeData.setShieldCharges(chest, ArmorUpgradeData.MAX_SHIELD_CHARGES);
+		if (ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C2)) {
+			ArmorUpgradeData.setShieldCharges(
+					chest, ArmorUpgradeData.maxShieldCharges(player));
+		}
+		sendSnapshot(player);
+	}
+
+	/** Clears transient F1 boot retro-burn and fall-immunity timers. */
+	public static void clearBootState(ServerPlayer player) {
+		if (player == null) {
+			return;
+		}
+		BOOT_RETRO_UNTIL.remove(player.getUUID());
+		BOOT_FALL_IMMUNE_UNTIL.remove(player.getUUID());
+	}
+
+	/**
+	 * Resets passive/cooldown state when switching to a different undersuit
+	 * profession so old profession buffs and timers do not bleed across trees.
+	 */
+	public static void resetForProfessionSwitch(ServerPlayer player) {
+		if (player == null) {
+			return;
+		}
+		clearBootState(player);
+		player.getCooldowns().removeCooldown(TkGunServer.PAULDRON_LEFT);
+		player.getCooldowns().removeCooldown(TkGunServer.UNDYING_TOTEM_PART);
+		ItemStack chest = ArmorUpgradeData.equippedChestplate(player);
+		if (!chest.isEmpty()) {
+			ArmorUpgradeData.setShieldCooldownUntil(chest, 0L);
+			ArmorUpgradeData.setTotemCooldownUntil(chest, 0L);
+			ArmorUpgradeData.setShieldRechargeAt(chest, 0L);
+			ArmorUpgradeData.setShieldRechargeKills(chest, 0);
+			ArmorUpgradeData.setShieldRechargeWindowUntil(chest, 0L);
+			ArmorUpgradeData.setShieldCharges(chest,
+					ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C2)
+							? ArmorUpgradeData.maxShieldCharges(player) : 0);
 		}
 		sendSnapshot(player);
 	}

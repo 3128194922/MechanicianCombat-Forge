@@ -2,6 +2,7 @@ package com.mechaniciancombat.entity;
 
 import com.mechaniciancombat.CombatTargeting;
 import com.mechaniciancombat.TkGun;
+import com.mechaniciancombat.projectile.ProjectileHitResolver;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
@@ -26,7 +27,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * **看得见的那颗子弹**（`tkgun:bullet`）—— 2026-10-15 用户："里面给了那个 bullet 的那个子弹模型，
+ * **看得见的那颗子弹**（`mechaniciancombat:bullet`）—— 2026-10-15 用户："里面给了那个 bullet 的那个子弹模型，
  * 你用这个去代表那个弹丸，就射出去的那个"。
  *
  * <p>⚠️ 它**不负责伤害**：伤害/命中爆裂还是服务端那条 hitscan（瞬时、权威，见
@@ -45,13 +46,14 @@ public class BulletEntity extends Entity {
 	public static final int STYLE_SCULK = 3;
 	public static final int STYLE_GRAPESHOT = 4;
 	public static final int STYLE_ROSE_QUARTZ = 5;
-	/** 迫击炮空爆弹（r1421）。 */
 	public static final int STYLE_MORTAR_SHELL = 6;
 	private static final int ROSE_TARGET_SCAN_INTERVAL = 3;
 	private static final int ROSE_LINE_OF_SIGHT_INTERVAL = 2;
 	private static final int ROSE_MAX_LINE_OF_SIGHT_CHECKS = 3;
 	private static final EntityDataAccessor<Integer> STYLE =
 			SynchedEntityData.defineId(BulletEntity.class, EntityDataSerializers.INT);
+	private static final EntityDataAccessor<Float> FLIGHT_RANGE =
+			SynchedEntityData.defineId(BulletEntity.class, EntityDataSerializers.FLOAT);
 	/** 已经飞了几 tick（到 {@link TkGun#BULLET_MAX_TICKS} 兜底自毁） */
 	private int age;
 	/** 还要飞多远（格）：出生时算好，飞够就消失 */
@@ -60,16 +62,25 @@ public class BulletEntity extends Entity {
 	private GuidedImpactHandler guidedImpactAction;
 	private int ownerId = -1;
 	private double guidanceRadius;
+	private boolean dynamicCollision;
+	private double dynamicHitRadius;
 	private int roseTargetId = -1;
 	private int roseTargetScanAt;
 	private int roseLineOfSightAt;
 	private boolean roseTargetHighlighted;
 	private boolean roseTracking;
+	private int roseLockCandidateId = -1;
+	private int roseLockConfirmAt;
 	private final Set<Integer> grapeshotTouchedEntities = new HashSet<>();
 	private double grapeshotTravelled;
 	private GrapeshotVolley grapeshotVolley;
+	private Vec3 visualSteerDirection;
+	private int visualSteerTicks;
 	private boolean mortarBallistic;
 	private Vec3 mortarTargetPos;
+	private Vec3 clientPrevVelocity = Vec3.ZERO;
+	private Vec3 clientLastMotion = Vec3.ZERO;
+	private Vec3 clientSpawnPos;
 
 	@FunctionalInterface
 	public interface GuidedImpactHandler {
@@ -90,10 +101,25 @@ public class BulletEntity extends Entity {
 		Vec3 d = dir.lengthSqr() < 1.0E-6D ? new Vec3(0.0D, 0.0D, 1.0D) : dir.normalize();
 		setDeltaMovement(d.scale(speed));
 		remaining = Math.max(0.0D, distance);
+		entityData.set(FLIGHT_RANGE, (float) remaining);
 		grapeshotTravelled = 0.0D;
+		visualSteerDirection = null;
+		visualSteerTicks = 0;
 		xo = getX();
 		yo = getY();
 		zo = getZ();
+	}
+
+	/** Visible-only direction blend; server hitscan damage has already been resolved. */
+	public void steerVisualDirection(Vec3 direction, int ticks) {
+		if (direction == null || direction.lengthSqr() < 1.0E-6D
+				|| ticks <= 0) {
+			visualSteerDirection = null;
+			visualSteerTicks = 0;
+			return;
+		}
+		visualSteerDirection = direction.normalize();
+		visualSteerTicks = ticks;
 	}
 
 	public void setBulletStyle(int style) {
@@ -113,6 +139,14 @@ public class BulletEntity extends Entity {
 		guidanceRadius = Math.max(0.0D, radius);
 	}
 
+	public void configureDynamicCollision(Entity owner, double hitRadius,
+										  GuidedImpactHandler action) {
+		this.ownerId = owner == null ? -1 : owner.getId();
+		this.dynamicCollision = true;
+		this.dynamicHitRadius = Math.max(0.0D, hitRadius);
+		this.guidedImpactAction = action;
+	}
+
 	public void setGuidedImpactAction(GuidedImpactHandler action) {
 		guidedImpactAction = action;
 	}
@@ -121,37 +155,154 @@ public class BulletEntity extends Entity {
 		this.grapeshotVolley = volley;
 	}
 
-	/** 配置迫击炮抛物线弹道，下降至目标上方 10 格时空爆。 */
-	public void configureMortar(Entity owner, Vec3 launchVelocity, Vec3 targetPos,
+	/** Point-blank sweep on spawn tick so targets touching the muzzle take damage immediately. */
+	public void sweepGrapeshotInitial(ServerLevel world) {
+		if (grapeshotVolley != null) {
+			grapeshotVolley.applyFlatSweep(world, 0.0D, 0.35D, grapeshotTouchedEntities);
+		}
+	}
+
+	public float flightRange() {
+		return entityData.get(FLIGHT_RANGE);
+	}
+
+	/** Smooth direction vector for orienting the flat 3D thermal wave model. */
+	public Vec3 thermalWaveDirection(float tickDelta) {
+		Vec3 v = getDeltaMovement();
+		if (v.lengthSqr() > 1.0E-5D) {
+			return v.normalize();
+		}
+		if (clientLastMotion.lengthSqr() > 1.0E-6D) {
+			return clientLastMotion.normalize();
+		}
+		return new Vec3(0.0D, 0.0D, 1.0D);
+	}
+
+	/**
+	 * Opacity in {@code [0, 1]} for the thermal wave model: opaque across the
+	 * main flight, then smoothly fading to transparent across the tail segment.
+	 */
+	public float thermalWaveAlpha(float tickDelta) {
+		float range = flightRange();
+		float progress;
+		if (range > 0.25F) {
+			if (clientSpawnPos == null) {
+				clientSpawnPos = new Vec3(xo, yo, zo);
+			}
+			double rx = net.minecraft.util.Mth.lerp(tickDelta, xo, getX());
+			double ry = net.minecraft.util.Mth.lerp(tickDelta, yo, getY());
+			double rz = net.minecraft.util.Mth.lerp(tickDelta, zo, getZ());
+			double dist = clientSpawnPos.distanceTo(new Vec3(rx, ry, rz));
+			progress = net.minecraft.util.Mth.clamp((float) (dist / range), 0.0F, 1.0F);
+		} else {
+			float totalTicks = Math.max(2.0F, TkGun.GRAPESHOT_FLIGHT_TICKS);
+			progress = net.minecraft.util.Mth.clamp((age + tickDelta) / totalTicks, 0.0F, 1.0F);
+		}
+		float start = TkGun.GRAPESHOT_FADE_START_PROGRESS;
+		if (progress <= start) {
+			return 1.0F;
+		}
+		float fade = net.minecraft.util.Mth.clamp(
+				1.0F - (progress - start) / (1.0F - start), 0.0F, 1.0F);
+		return fade * fade;
+	}
+
+	/** Configures this projectile for curved mortar arc flight with ~5m airburst. */
+	public void configureMortar(Entity owner, Vec3 launchVelocity,
+								Vec3 targetPos,
 								GuidedImpactHandler handler) {
-		mortarBallistic = true;
-		mortarTargetPos = targetPos;
-		ownerId = owner == null ? -1 : owner.getId();
-		guidedImpactAction = handler;
+		this.mortarBallistic = true;
+		this.mortarTargetPos = targetPos;
+		this.ownerId = owner == null ? -1 : owner.getId();
+		this.guidedImpactAction = handler;
 		setBulletStyle(STYLE_MORTAR_SHELL);
 		setDeltaMovement(launchVelocity);
-		remaining = 1000.0D;
-		xo = getX();
-		yo = getY();
-		zo = getZ();
-		hurtMarked = true;
+		this.remaining = 1000.0D;
+		this.grapeshotTravelled = 0.0D;
+		this.visualSteerDirection = null;
+		this.visualSteerTicks = 0;
+		this.xo = getX();
+		this.yo = getY();
+		this.zo = getZ();
+		this.hurtMarked = true;
 	}
 
-	public Vec3 mortarTangent(float partialTick) {
-		Vec3 velocity = getDeltaMovement();
-		if (velocity.lengthSqr() > 1.0E-6D) {
-			return velocity.normalize();
+	/** Smooth parabolic tangent vector for aligning the mortar shell model. */
+	public Vec3 mortarTangent(float tickDelta) {
+		Vec3 v = getDeltaMovement();
+		if (v.lengthSqr() > 1.0E-5D) {
+			if (clientPrevVelocity.lengthSqr() > 1.0E-5D) {
+				Vec3 lerped = clientPrevVelocity.lerp(v,
+						net.minecraft.util.Mth.clamp(tickDelta, 0.0F, 1.0F));
+				if (lerped.lengthSqr() > 1.0E-6D) {
+					return lerped.normalize();
+				}
+			}
+			return v.normalize();
 		}
-		Vec3 delta = position().subtract(new Vec3(xo, yo, zo));
-		return delta.lengthSqr() > 1.0E-6D ? delta.normalize() : new Vec3(0.0D, 1.0D, 0.0D);
+		Vec3 delta = new Vec3(getX() - xo, getY() - yo, getZ() - zo);
+		if (delta.lengthSqr() > 1.0E-6D) {
+			return delta.normalize();
+		}
+		if (clientLastMotion.lengthSqr() > 1.0E-6D) {
+			return clientLastMotion.normalize();
+		}
+		return new Vec3(0.0D, 1.0D, 0.0D);
 	}
 
+
+	@Override
+	public void lerpMotion(double x, double y, double z) {
+		Vec3 prev = getDeltaMovement();
+		if (prev.lengthSqr() > 1.0E-5D && clientPrevVelocity.lengthSqr() <= 1.0E-5D) {
+			clientPrevVelocity = prev;
+		}
+		super.lerpMotion(x, y, z);
+	}
 
 	@Override
 	public void tick() {
 		baseTick();
 		age++;                            // 客户端也要走（渲染逐帧翻页用；位置由服务端同步 + 插值）
 		if (level().isClientSide) {
+			int clientStyle = bulletStyle();
+			if (clientStyle == STYLE_GRAPESHOT) {
+				if (clientSpawnPos == null) {
+					clientSpawnPos = new Vec3(xo, yo, zo);
+				}
+				Vec3 cur = getDeltaMovement();
+				if (cur.lengthSqr() > 1.0E-5D) {
+					clientLastMotion = cur;
+					float maxRange = flightRange();
+					double soFar = clientSpawnPos.distanceTo(position());
+					double step = maxRange > 0.0F
+							? Math.min(cur.length(), Math.max(0.0D, maxRange - soFar))
+							: cur.length();
+					if (step > 1.0E-5D) {
+						Vec3 dir = cur.normalize();
+						setPos(getX() + dir.x * step, getY() + dir.y * step,
+								getZ() + dir.z * step);
+					}
+				} else {
+					Vec3 delta = new Vec3(getX() - xo, getY() - yo, getZ() - zo);
+					if (delta.lengthSqr() > 1.0E-6D) {
+						clientLastMotion = delta;
+					}
+				}
+			} else if (clientStyle == STYLE_MORTAR_SHELL) {
+				Vec3 cur = getDeltaMovement();
+				if (cur.lengthSqr() > 1.0E-5D) {
+					clientPrevVelocity = cur;
+					clientLastMotion = cur;
+					setPos(getX() + cur.x, getY() + cur.y, getZ() + cur.z);
+					setDeltaMovement(com.mechaniciancombat.MortarTrajectory.stepVelocity(cur));
+				} else {
+					Vec3 delta = new Vec3(getX() - xo, getY() - yo, getZ() - zo);
+					if (delta.lengthSqr() > 1.0E-6D) {
+						clientLastMotion = delta;
+					}
+				}
+			}
 			return;
 		}
 		if (mortarBallistic) {
@@ -165,6 +316,15 @@ public class BulletEntity extends Entity {
 		}
 		Vec3 from = position();
 		Vec3 v = getDeltaMovement();
+		if (visualSteerTicks > 0 && visualSteerDirection != null
+				&& v.lengthSqr() > 1.0E-8D) {
+			Vec3 steered = slerpDirection(v.normalize(),
+					visualSteerDirection, 1.0D / visualSteerTicks);
+			setDeltaMovement(steered.scale(v.length()));
+			hurtMarked = true;
+			v = getDeltaMovement();
+			visualSteerTicks--;
+		}
 		List<LivingEntity> roseCandidates = null;
 		if (style == STYLE_ROSE_QUARTZ && level() instanceof ServerLevel guidedWorld) {
 			Vec3 currentDirection = v.normalize();
@@ -175,11 +335,14 @@ public class BulletEntity extends Entity {
 					LivingEntity.class, search,
 					e -> e.getId() != getId() && e.getId() != ownerId
 							&& e.isAlive() && !e.isSpectator() && e.isPickable()
-							&& !CombatTargeting.isGolem(e));
+							&& CombatTargeting.isTargetable(e));
 			Vec3 guided = guidedDirection(
 					guidedWorld, from, currentDirection, roseCandidates);
-			if (guided.distanceToSqr(currentDirection) > 1.0E-12D) {
-				setDeltaMovement(guided.scale(v.length()));
+			Vec3 turned = limitedTurnDirection(
+					currentDirection, guided,
+					TkGun.ROSE_QUARTZ_MAX_TURN_DEG_PER_TICK);
+			if (turned.distanceToSqr(currentDirection) > 1.0E-12D) {
+				setDeltaMovement(turned.scale(v.length()));
 				hurtMarked = true;
 			}
 			v = getDeltaMovement();
@@ -204,7 +367,12 @@ public class BulletEntity extends Entity {
 			discard();
 			return;
 		}
-			setPos(getX() + step.x, getY() + step.y, getZ() + step.z);
+		if (dynamicCollision && level() instanceof ServerLevel collisionWorld
+				&& dynamicBulletCollides(collisionWorld, from, nextPos, direction, style)) {
+			discard();
+			return;
+		}
+		setPos(getX() + step.x, getY() + step.y, getZ() + step.z);
 		if (style == STYLE_TRAIL) {
 			Vec3 to = position();
 			int steps = Math.max(1, (int) Math.ceil(v.length() / 0.55D));
@@ -219,17 +387,14 @@ public class BulletEntity extends Entity {
 				}
 			}
 		}
-		if (style == STYLE_GRAPESHOT && level() instanceof ServerLevel serverWorld
-				&& !grapeshotContacts(serverWorld, from, position())) {
-			discard();
-			return;
-		}
-		if (style == STYLE_GRAPESHOT && level() instanceof ServerLevel) {
+		if (style == STYLE_GRAPESHOT && level() instanceof ServerLevel serverWorld) {
+			double prevTravelled = grapeshotTravelled;
 			grapeshotTravelled += stepDistance;
-			double nextSpeed = TkGun.GRAPESHOT_SPEED * Math.pow(
-					TkGun.GRAPESHOT_SPEED_DECAY_PER_BLOCK, grapeshotTravelled);
-			setDeltaMovement(v.normalize().scale(nextSpeed));
-			hurtMarked = true;
+			if (grapeshotVolley != null) {
+				grapeshotVolley.applyFlatSweep(
+						serverWorld, prevTravelled, grapeshotTravelled,
+						grapeshotTouchedEntities);
+			}
 		}
 		remaining -= stepDistance;
 		if (remaining <= 0.0D && age >= TkGun.BULLET_MIN_TICKS) {
@@ -242,26 +407,47 @@ public class BulletEntity extends Entity {
 	}
 
 	private void tickMortarBallistic() {
-		if (!(level() instanceof ServerLevel server)) {
+		if (!(level() instanceof ServerLevel serverWorld)) {
 			discard();
 			return;
 		}
 		Vec3 from = position();
-		Vec3 velocity = getDeltaMovement();
-		Vec3 next = from.add(velocity);
-		Vec3 dir = velocity.lengthSqr() < 1.0E-6D
-				? new Vec3(0.0D, -1.0D, 0.0D) : velocity.normalize();
-		if (mortarTargetPos != null && velocity.y <= 0.0D) {
+		Vec3 v = getDeltaMovement();
+		Vec3 dir = v.lengthSqr() < 1.0E-6D
+				? new Vec3(0.0D, -1.0D, 0.0D) : v.normalize();
+		if (age > com.mechaniciancombat.MortarTrajectory.MAX_FLIGHT_TICKS) {
+			if (guidedImpactAction != null) {
+				Vec3 burstDir = mortarTargetPos != null
+						&& mortarTargetPos.subtract(from).lengthSqr() > 1.0E-4D
+						? mortarTargetPos.subtract(from).normalize() : dir;
+				guidedImpactAction.impact(null, from, burstDir);
+				guidedImpactAction = null;
+			}
+			discard();
+			return;
+		}
+		Vec3 next = from.add(v);
+
+		// Airburst at 10 blocks height above the solved landing point on descent.
+		if (mortarTargetPos != null && v.y <= 0.0D) {
 			double burstY = mortarTargetPos.y + TkGun.MORTAR_AIRBURST_HEIGHT;
 			if (from.y <= burstY || next.y <= burstY) {
 				Vec3 burstPos;
 				if (from.y <= burstY) {
 					burstPos = from;
 				} else {
+					double span = Math.max(1.0E-5D, from.y - next.y);
 					double frac = net.minecraft.util.Mth.clamp(
-							(from.y - burstY) / Math.max(1.0E-5D, from.y - next.y),
-							0.0D, 1.0D);
+							(from.y - burstY) / span, 0.0D, 1.0D);
 					burstPos = from.lerp(next, frac);
+				}
+				BlockHitResult earlyWall = serverWorld.clip(new ClipContext(
+						from, burstPos,
+						ClipContext.Block.COLLIDER,
+						ClipContext.Fluid.NONE,
+						this));
+				if (earlyWall.getType() != HitResult.Type.MISS) {
+					burstPos = earlyWall.getLocation().subtract(dir.scale(0.35D));
 				}
 				Vec3 toTarget = mortarTargetPos.subtract(burstPos);
 				Vec3 burstDir = toTarget.lengthSqr() < 1.0E-6D
@@ -274,23 +460,26 @@ public class BulletEntity extends Entity {
 				return;
 			}
 		}
-		BlockHitResult blockHit = server.clip(new ClipContext(from, next,
-				ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, this));
-		Vec3 segmentEnd = blockHit.getType() != HitResult.Type.MISS
+
+		BlockHitResult blockHit = serverWorld.clip(new ClipContext(
+				from, next,
+				ClipContext.Block.COLLIDER,
+				ClipContext.Fluid.NONE,
+				this));
+		Vec3 segEnd = blockHit.getType() != HitResult.Type.MISS
 				? blockHit.getLocation() : next;
-		AABB search = new AABB(from, segmentEnd).inflate(0.35D);
-		net.minecraft.world.phys.EntityHitResult entityHit =
-				net.minecraft.world.entity.projectile.ProjectileUtil.getEntityHitResult(
-						this, from, segmentEnd, search,
-						candidate -> candidate.getId() != getId()
-								&& candidate.getId() != ownerId
-								&& candidate.isAlive() && candidate.isPickable()
-								&& !candidate.isSpectator()
-								&& CombatTargeting.isTargetable(candidate),
-						from.distanceToSqr(segmentEnd));
+		AABB segBox = new AABB(from, segEnd).inflate(0.35D);
+		Entity owner = ownerId >= 0 ? serverWorld.getEntity(ownerId) : null;
+		EntityHitResult entityHit = net.minecraft.world.entity.projectile.ProjectileUtil.getEntityHitResult(
+				owner != null ? owner : this, from, segEnd, segBox,
+				candidate -> candidate.getId() != getId()
+						&& candidate.getId() != ownerId
+						&& candidate.isAlive() && candidate.isPickable()
+						&& !candidate.isSpectator()
+						&& CombatTargeting.isTargetable(candidate),
+				from.distanceToSqr(segEnd));
 		if (entityHit != null || blockHit.getType() != HitResult.Type.MISS) {
-			Vec3 hitPos = entityHit != null ? entityHit.getLocation()
-					: blockHit.getLocation();
+			Vec3 hitPos = entityHit != null ? entityHit.getLocation() : blockHit.getLocation();
 			Vec3 burstPos = hitPos.subtract(dir.scale(0.35D));
 			Vec3 burstDir = dir;
 			if (mortarTargetPos != null) {
@@ -300,23 +489,58 @@ public class BulletEntity extends Entity {
 				}
 			}
 			if (guidedImpactAction != null) {
-				guidedImpactAction.impact(entityHit == null ? null
-						: entityHit.getEntity(), burstPos, burstDir);
+				guidedImpactAction.impact(entityHit == null ? null : entityHit.getEntity(),
+						burstPos, burstDir);
 				guidedImpactAction = null;
 			}
 			discard();
 			return;
 		}
-		int trailSteps = Math.max(1, (int) Math.ceil(velocity.length() / 0.65D));
+		int trailSteps = Math.max(1, (int) Math.ceil(v.length() / 0.65D));
 		for (int i = 1; i <= trailSteps; i++) {
 			double f = i / (double) trailSteps;
-			server.sendParticles(ParticleTypes.SMOKE,
-					from.x + velocity.x * f, from.y + velocity.y * f,
-					from.z + velocity.z * f, 1, 0.02D, 0.02D, 0.02D, 0.0D);
+			serverWorld.sendParticles(ParticleTypes.SMOKE,
+					from.x + v.x * f, from.y + v.y * f, from.z + v.z * f,
+					1, 0.02D, 0.02D, 0.02D, 0.0D);
 		}
 		setPos(next.x, next.y, next.z);
-		setDeltaMovement(com.mechaniciancombat.MortarTrajectory.stepVelocity(velocity));
+		setDeltaMovement(com.mechaniciancombat.MortarTrajectory.stepVelocity(v));
 		hurtMarked = true;
+	}
+
+	private static Vec3 slerpDirection(Vec3 from, Vec3 to,
+			double amount) {
+		double dot = Math.max(-1.0D, Math.min(1.0D,
+				from.dot(to)));
+		double angle = Math.acos(dot);
+		if (angle < 1.0E-5D || amount >= 1.0D) {
+			return to;
+		}
+		double sin = Math.sin(angle);
+		if (Math.abs(sin) < 1.0E-7D) {
+			return to;
+		}
+		double a = Math.sin((1.0D - amount) * angle) / sin;
+		double b = Math.sin(amount * angle) / sin;
+		return from.scale(a).add(to.scale(b)).normalize();
+	}
+
+	private static Vec3 limitedTurnDirection(Vec3 from, Vec3 to,
+			float maxDegrees) {
+		if (from.lengthSqr() < 1.0E-8D
+				|| to.lengthSqr() < 1.0E-8D) {
+			return to;
+		}
+		Vec3 start = from.normalize();
+		Vec3 target = to.normalize();
+		double dot = Math.max(-1.0D,
+				Math.min(1.0D, start.dot(target)));
+		double angle = Math.acos(dot);
+		double maxAngle = Math.toRadians(maxDegrees);
+		if (angle <= maxAngle) {
+			return target;
+		}
+		return slerpDirection(start, target, maxAngle / angle);
 	}
 
 	private Vec3 guidedDirection(ServerLevel world, Vec3 from, Vec3 direction,
@@ -336,13 +560,16 @@ public class BulletEntity extends Entity {
 				roseTargetScanAt = age + ROSE_TARGET_SCAN_INTERVAL;
 				roseLineOfSightAt = age + ROSE_LINE_OF_SIGHT_INTERVAL;
 				roseTracking = true;
-				return directionTo(from, highlighted, direction);
+				return roseLockReady(highlighted)
+						? directionTo(from, highlighted, direction)
+						: direction;
 			}
 		}
 		if (roseTargetHighlighted) {
 			roseTargetHighlighted = false;
 			roseTargetId = -1;
 			roseTargetScanAt = age;
+			clearRoseLockConfirmation();
 		}
 		LivingEntity target = roseTarget(world);
 		boolean rescan = age >= roseTargetScanAt
@@ -358,10 +585,32 @@ public class BulletEntity extends Entity {
 			target = selectRoseTarget(world, from, direction, candidates);
 		}
 		if (target == null) {
+			clearRoseLockConfirmation();
 			return direction;
 		}
 		roseTracking = true;
-		return directionTo(from, target, direction);
+		return roseLockReady(target)
+				? directionTo(from, target, direction)
+				: direction;
+	}
+
+	private boolean roseLockReady(LivingEntity target) {
+		if (target == null) {
+			clearRoseLockConfirmation();
+			return false;
+		}
+		if (target.getId() != roseLockCandidateId) {
+			roseLockCandidateId = target.getId();
+			roseLockConfirmAt = age
+					+ TkGun.ROSE_QUARTZ_LOCK_CONFIRM_TICKS;
+			return false;
+		}
+		return age >= roseLockConfirmAt;
+	}
+
+	private void clearRoseLockConfirmation() {
+		roseLockCandidateId = -1;
+		roseLockConfirmAt = 0;
 	}
 
 	private LivingEntity backpackHighlightedTarget(ServerLevel world) {
@@ -386,7 +635,7 @@ public class BulletEntity extends Entity {
 	private boolean isRoseTargetValid(LivingEntity target, Vec3 from, Vec3 direction) {
 		if (target == null || target.isRemoved() || !target.isAlive()
 				|| target.isSpectator() || !target.isPickable()
-				|| CombatTargeting.isGolem(target)) {
+				|| !CombatTargeting.isTargetable(target)) {
 			return false;
 		}
 		Vec3 offset = target.getBoundingBox().getCenter().subtract(from);
@@ -440,42 +689,59 @@ public class BulletEntity extends Entity {
 
 	private boolean roseQuartzCollides(ServerLevel world, Vec3 from, Vec3 to,
 									   Vec3 direction, List<LivingEntity> candidates) {
-		BlockHitResult blockHit = world.clip(new ClipContext(from, to,
-				ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, this));
-		double blockDistance = blockHit.getType() == HitResult.Type.MISS
-				? Double.MAX_VALUE : from.distanceTo(blockHit.getLocation());
-
-		AABB search = new AABB(from, to).inflate(1.0D);
-		EntityHitResult bestEntityHit = null;
-		double bestEntityDistance = Double.MAX_VALUE;
-		if (candidates != null) {
-			for (LivingEntity candidate : candidates) {
-				AABB bounds = candidate.getBoundingBox().inflate(1.0D);
-				if (!bounds.intersects(search)) {
-					continue;
-				}
-				java.util.Optional<Vec3> hit = bounds.clip(from, to);
-				if (hit.isEmpty()) {
-					continue;
-				}
-				double distance = from.distanceTo(hit.get());
-				if (distance < bestEntityDistance) {
-					bestEntityDistance = distance;
-					bestEntityHit = new EntityHitResult(candidate, hit.get());
-				}
-			}
-		}
-
-		if (bestEntityHit != null && bestEntityDistance <= blockDistance) {
-			Entity target = bestEntityHit.getEntity();
-			triggerGuidedImpact(target, bestEntityHit.getLocation(), direction);
+		Entity owner = ownerId >= 0 ? world.getEntity(ownerId) : null;
+		Entity source = owner != null ? owner : this;
+		ProjectileHitResolver.Hit hit = ProjectileHitResolver.resolve(
+				world, source, from, to, 1.0D,
+				candidates == null ? List.of() : candidates);
+		if (hit.entityHit() != null) {
+			triggerGuidedImpact(hit.entityHit().getEntity(),
+					hit.entityHit().getLocation(), direction);
 			return true;
 		}
-		if (blockHit.getType() != HitResult.Type.MISS) {
-			triggerGuidedImpact(null, blockHit.getLocation(), direction);
+		if (hit.blockHit().getType() != HitResult.Type.MISS) {
+			triggerGuidedImpact(null, hit.blockHit().getLocation(), direction);
 			return true;
 		}
 		return false;
+	}
+
+	private boolean dynamicBulletCollides(ServerLevel world, Vec3 from, Vec3 to,
+										  Vec3 direction, int style) {
+		Entity owner = ownerId >= 0 ? world.getEntity(ownerId) : null;
+		Entity source = owner != null ? owner : this;
+		ProjectileHitResolver.Hit hit = ProjectileHitResolver.resolve(
+				world, source, from, to, dynamicHitRadius);
+		if (hit.entityHit() != null) {
+			Vec3 hitPos = hit.entityHit().getLocation();
+			if (style == STYLE_TRAIL) {
+				spawnTrailParticles(world, from, hitPos);
+			}
+			triggerGuidedImpact(hit.entityHit().getEntity(), hitPos, direction);
+			return true;
+		}
+		if (hit.blockHit().getType() != HitResult.Type.MISS) {
+			Vec3 hitPos = hit.blockHit().getLocation();
+			if (style == STYLE_TRAIL) {
+				spawnTrailParticles(world, from, hitPos);
+			}
+			triggerGuidedImpact(null, hitPos, direction);
+			return true;
+		}
+		return false;
+	}
+
+	private void spawnTrailParticles(ServerLevel world, Vec3 from, Vec3 to) {
+		double dist = from.distanceTo(to);
+		int steps = Math.max(1, (int) Math.ceil(dist / 0.55D));
+		for (int i = 1; i <= steps; i++) {
+			double f = i / (double) steps;
+			world.sendParticles(ParticleTypes.FLAME,
+					from.x + (to.x - from.x) * f,
+					from.y + (to.y - from.y) * f,
+					from.z + (to.z - from.z) * f,
+					1, 0.0D, 0.0D, 0.0D, 0.0D);
+		}
 	}
 
 	private void triggerGuidedImpact(Entity target, Vec3 hitPos, Vec3 direction) {
@@ -490,21 +756,20 @@ public class BulletEntity extends Entity {
 		if (grapeshotVolley == null) {
 			return true;
 		}
-		for (Entity entity : grapeshotVolley.candidates(world)) {
-			java.util.Optional<Vec3> hit = entity.getBoundingBox().inflate(0.08D).clip(from, to);
-			if (hit.isEmpty()) {
-				continue;
-			}
-			if (grapeshotTouchedEntities.add(entity.getId())) {
-				spawnImpact(world, hit.get());
+		for (EntityHitResult hit : ProjectileHitResolver.raycastAll(
+				this, from, to, 0.08D,
+				grapeshotVolley.candidates(world))) {
+			if (grapeshotTouchedEntities.add(hit.getEntity().getId())) {
+				spawnImpact(world, hit.getLocation());
 			}
 		}
 		return true;
 	}
 
 	private void spawnImpact(ServerLevel world, Vec3 pos) {
-		world.sendParticles(com.mechaniciancombat.TkGunParticles.GRAPESHOT_IMPACT,
-				pos.x, pos.y, pos.z, 1, 0.0D, 0.0D, 0.0D, 0.0D);
+		com.mechaniciancombat.TkGunServer.broadcastProjectileImpactFx(world, null, pos,
+				com.mechaniciancombat.net.ProjectileImpactFxPayload.Kind
+						.GRAPESHOT_IMPACT);
 		if (grapeshotVolley != null) {
 			grapeshotVolley.playMergedHitSound(world, pos);
 		}
@@ -521,18 +786,14 @@ public class BulletEntity extends Entity {
 	}
 
 	@Override
-	public boolean canBeCollidedWith() {
-		return false;
-	}
-
-	@Override
 	public boolean isPickable() {
 		return false;
 	}
 
 	@Override
-		protected void defineSynchedData() {
-		this.entityData.define(STYLE, STYLE_TRAIL);
+	protected void defineSynchedData() {
+		entityData.define(STYLE, STYLE_TRAIL);
+		entityData.define(FLIGHT_RANGE, 0.0F);
 	}
 
 	@Override

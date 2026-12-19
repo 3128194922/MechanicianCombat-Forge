@@ -1,7 +1,7 @@
 package com.mechaniciancombat.client.rig;
 
 import com.mechaniciancombat.client.CombatBackpackGeoRenderer;
-import com.mechaniciancombat.item.CombatBackpackItem;
+import com.mechaniciancombat.client.BackpackPlatformClientState;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.RenderType;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -12,10 +12,18 @@ import net.minecraft.world.item.ItemStack;
 import software.bernie.geckolib.cache.object.GeoBone;
 import software.bernie.geckolib.renderer.layer.GeoRenderLayer;
 
-/** Draws the backpack on the chest bone of the custom Mechanic player rig. */
+/** Draws the unified waist-relative backpack on the {@code chest} bone of the custom player rig. */
 public final class CombatBackpackRigLayer extends GeoRenderLayer<BowgunRig> {
 	public CombatBackpackRigLayer(BowgunRigRenderer renderer) {
 		super(renderer);
+	}
+
+	public static void clearCachedStack(int entityId) {
+		// Stateless: equipped stack is queried directly each frame.
+	}
+
+	public static void clearAllCachedStacks() {
+		// Stateless: equipped stack is queried directly each frame.
 	}
 
 	@Override
@@ -26,18 +34,24 @@ public final class CombatBackpackRigLayer extends GeoRenderLayer<BowgunRig> {
 			return;
 		}
 		Entity entity = ((BowgunRigRenderer) getRenderer()).getCurrentEntity();
-		if (!(entity instanceof AbstractClientPlayer player) || !com.mechaniciancombat.TkGun.holdingGun(player)) {
+		if (!(entity instanceof AbstractClientPlayer player)) {
 			return;
 		}
-		ItemStack stack = CombatBackpackItem.equippedStack(player);
+		ItemStack stack = BackpackPlatformClientState.renderStack(player);
 		if (stack.isEmpty()) {
 			return;
 		}
 		matrices.pushPose();
 		try {
-			matrices.translate(0.0D, 0.75D, 0.0D);
-			CombatBackpackGeoRenderer.getRig().renderAttached(
-					stack, player, matrices, consumers, light, tickDelta);
+			// GeckoLib translates away from the chest bone's (0,12,0) pivot before
+			// invoking renderForBone; shift back up 12 px to align with waist y=12.
+			matrices.translate(0.0D, 12.0D / 16.0D, 0.0D);
+			CombatBackpackGeoRenderer renderer =
+					CombatBackpackGeoRenderer.getForStack(stack);
+			if (renderer != null) {
+				renderer.renderAttached(
+						stack, player, matrices, consumers, light, tickDelta);
+			}
 		} finally {
 			matrices.popPose();
 		}

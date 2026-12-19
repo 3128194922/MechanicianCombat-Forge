@@ -1,25 +1,33 @@
 package com.mechaniciancombat.client.rig;
 
 import com.mechaniciancombat.TkGun;
+import com.mechaniciancombat.api.FortressDestroyerGun;
 import com.mechaniciancombat.client.TkGunClient;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.RenderType;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.core.Direction;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import software.bernie.geckolib.cache.object.GeoBone;
 import software.bernie.geckolib.cache.object.GeoCube;
+import software.bernie.geckolib.cache.object.GeoQuad;
+import software.bernie.geckolib.cache.object.GeoVertex;
 import software.bernie.geckolib.renderer.GeoRenderer;
 import software.bernie.geckolib.renderer.layer.GeoRenderLayer;
+
+import java.util.Map;
 
 /**
  * 枪那一份：同一份几何里的**枪件骨骼**，换作者的枪贴图补画一遍。
  *
- * <p>主渲染器只评估 GeckoLib 动画、不绘制几何；这里在 {@link #renderForBone} 里用枪贴图绘制枪械骨骼。
+ * <p>做法：主渲染在 {@link BowgunRigRenderer#renderCubesOfBone} 里跳过非身体骨骼（免得拿玩家皮肤画枪），
+ * 这里在 {@link #renderForBone} 里用枪贴图把它们补画。
  * 用的是**主模型那根骨骼此刻被动画摆好的姿态**（同一个 poseStack），所以枪真的跟着
  * 手臂 / 后坐 / 拉栓 / 抛壳 / 翻滚一起动；{@code renderCube} 不检查 hidden，所以藏了也能画。
  *
@@ -34,7 +42,15 @@ import software.bernie.geckolib.renderer.layer.GeoRenderLayer;
  * 之前那句"GeckoLib 不读 scale"是错的，加门禁反而把作者做好的特效盖掉了。
  */
 public class BowgunGunLayer extends GeoRenderLayer<BowgunRig> {
-	private static final ResourceLocation TEX = new ResourceLocation("tkgun", "textures/entity/bowgun_gun.png");
+	/** Fortress shell box UVs in its 64x64 gun texture. */
+	private static final Map<Direction, float[]> FORTRESS_SHELL_UVS = Map.of(
+			Direction.NORTH, new float[]{63, 45, 64, 44},
+			Direction.EAST, new float[]{59, 45, 64, 44},
+			Direction.SOUTH, new float[]{59, 45, 60, 44},
+			Direction.WEST, new float[]{64, 45, 59, 44},
+			Direction.UP, new float[]{59, 45, 64, 44},
+			Direction.DOWN, new float[]{64, 45, 59, 44});
+	private static final float FORTRESS_TEXTURE_SIZE = 64.0F;
 
 	public BowgunGunLayer(GeoRenderer<BowgunRig> renderer) {
 		super(renderer);
@@ -44,18 +60,9 @@ public class BowgunGunLayer extends GeoRenderLayer<BowgunRig> {
 	public void renderForBone(PoseStack poseStack, BowgunRig animatable, GeoBone bone, RenderType type,
 							  MultiBufferSource bufferSource, VertexConsumer buffer, float partialTick,
 							  int packedLight, int packedOverlay) {
-        if (!TkGun.holdingGun(BowgunRig.CURRENT_PLAYER)) return;
-        if (BowgunEffectSkillLayer.isEffect(bone.getName())) return;
-        if (KineticSwordEnergyEffect.isEnergyBone(bone.getName())) return;
-        if (KineticSwordRotateEffect.isEffectBone(bone.getName())) return;
-        if (ThunderHammerEffect.isEffectBone(bone.getName())) return;
-        if (BowgunCloseCombatEffectLayer.isEffectBone(bone.getName())) return;
-        if ("skill_1".equals(bone.getName())) {
-            var state = com.mechaniciancombat.client.GunClientState.get(BowgunRig.CURRENT_PLAYER.getId());
-            if (state == null || !state.active() || (state.state != TkGun.State.FORTRESS_SKILL_LOAD
-                    && state.state != TkGun.State.FORTRESS_SKILL_READY_GATHER && state.state != TkGun.State.FORTRESS_SKILL_GATHER
-                    && state.state != TkGun.State.FORTRESS_SKILL_HIT)) return;
-        }
+		if (!TkGun.holdingGun(animatable.player())) {
+			return;
+		}
 		// 待机/收起时 fire 父骨的 scaleY = 0（特效平面被压平）；一旦它变成 1，说明**没有动画在跑**
 		// （骨骼被重置回 geo 初始值）—— 也就是用户看到的"枪卡在原位、粒子特效全摊出来"。
 		//
@@ -67,7 +74,7 @@ public class BowgunGunLayer extends GeoRenderLayer<BowgunRig> {
 			if (state >= 0 && state != lastFireScaleState) {
 				lastFireScaleState = state;
 				lastFireScaleY = sy;
-				TkGun.LOGGER.info("[tkgun] fire 平面 scaleY={} （0=收起正常，1=整模型被重置的最初状态）", sy);
+				TkGun.LOGGER.info("[mechaniciancombat] fire 平面 scaleY={} （0=收起正常，1=整模型被重置的最初状态）", sy);
 			}
 		}
 		// ⚠️ 枪口的量测**不在这里**：GeoRenderLayer#renderForBone 对"没有方块的骨骼"（locator）
@@ -76,31 +83,113 @@ public class BowgunGunLayer extends GeoRenderLayer<BowgunRig> {
 		// 气流平面（`airflow1/2/3`，用第 2 张贴图）交给 BowgunAirflowLayer 单独画 ——
 		// 拿枪贴图硬画它的话 UV 越界，会糊出一块乱七八糟的东西。
 		if (BowgunRigRenderer.BODY_BONES.contains(bone.getName()) || bone.getCubes().isEmpty()
-				|| BowgunAirflowLayer.isAirflowBone(bone.getName())) {
+				|| BowgunRigRenderer.isRemovedDashBone(bone.getName())
+				|| hasCollapsedScale(bone)
+				|| BowgunAirflowLayer.isAirflowBone(bone.getName())
+				|| BowgunEffectSkillLayer.isSkillEffectBone(bone.getName())
+				|| KineticSwordEnergyEffect.isEnergyBone(bone.getName())
+				|| KineticSwordRotateEffect.isEffectBone(bone.getName())
+				|| ThunderHammerEffect.isEffectBone(bone.getName())
+				|| BowgunCloseCombatEffectLayer.isEffectBone(bone.getName())) {
 			return;
 		}
-		// **枪口焰那一组（`fire` / `fire1..4`）不要光照阴影**（用户 2026-10-16："如果可行请去掉此组中
-		// 模型的阴影效果"）：改用**自发光（emissive）**那一层画 —— 不参与世界光照与法线明暗，
-		// 亮度恒定，夜里/背光处也是亮的，火焰不会再被"打暗"。
-		boolean flash = bone.getName().startsWith("fire")
-				|| bone.getName().startsWith("change5")
-                || (GunVisual.abyssal() && "case".equals(bone.getName()));
-        ResourceLocation gunTexture = GunVisual.texture();
+		// r853 fire: additive eyes layer, with emissive/full-light sampling.
+		// change5 and the abyssal case keep their non-additive emissive branch.
+		boolean muzzleFire = bone.getName().startsWith("fire");
+		boolean glowPart = muzzleFire
+				|| bone.getName().startsWith("change5");
 		// 枪换一张贴图 → 换一个 buffer；下一个骨骼 GeckoLib 会自己把缓冲刷回来
 		// （GeoRenderer.checkAndRefreshBuffer 每根骨骼都会重新取）。
-		RenderType gunLayer = flash
-				? RenderType.entityTranslucentEmissive(gunTexture, false)
-				: this.renderer.getRenderType(animatable, gunTexture, bufferSource, partialTick);
+		boolean shellCasing = BowgunRigRenderer
+				.isShellCasingBone(bone.getName());
+		ResourceLocation gunTexture = shellCasing
+				? FortressDestroyerGun.DEFINITION.gunTexture()
+				: TkGun.definition(animatable.player()).gunTexture();
+		boolean abyssalCase = "case".equals(bone.getName())
+				&& TkGun.definition(animatable.player()).id()
+						.equals(TkGun.id("abyssal_ancient_cannon"));
+		boolean emissive = abyssalCase || glowPart;
+		RenderType gunLayer = muzzleFire
+				? RenderType.eyes(gunTexture)
+				: glowPart || abyssalCase
+						? RenderType.entityTranslucentEmissive(
+								gunTexture, false)
+						: this.renderer.getRenderType(animatable, gunTexture,
+								bufferSource, partialTick);
 		VertexConsumer gunBuffer = bufferSource.getBuffer(gunLayer);
-		int light = flash
+		int light = emissive
 				? net.minecraft.client.renderer.LightTexture.FULL_BRIGHT
 				: packedLight;
 		for (GeoCube cube : bone.getCubes()) {
 			poseStack.pushPose();
-			this.renderer.renderCube(poseStack, cube, gunBuffer, light, packedOverlay, 1.0F, 1.0F, 1.0F, 1.0F);
-
+			this.renderer.renderCube(poseStack,
+					shellCasing ? remapFortressShellUvs(cube) : cube,
+					gunBuffer, light, OverlayTexture.NO_OVERLAY,
+					1.0F, 1.0F, 1.0F, 1.0F);
 			poseStack.popPose();
 		}
+	}
+
+	private static boolean hasCollapsedScale(GeoBone bone) {
+		for (GeoBone cur = bone; cur != null; cur = cur.getParent()) {
+			if (Math.abs(cur.getScaleX()) < 0.02F
+					|| Math.abs(cur.getScaleY()) < 0.02F
+					|| Math.abs(cur.getScaleZ()) < 0.02F) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * The added guns reuse the Fortress shell geometry but inherited different
+	 * atlas coordinates. Remap each face proportionally so one shared shell
+	 * texture keeps the authored mirroring and face rotation.
+	 */
+	private static GeoCube remapFortressShellUvs(GeoCube cube) {
+		GeoQuad[] source = cube.quads();
+		GeoQuad[] remapped = new GeoQuad[source.length];
+		for (int index = 0; index < source.length; index++) {
+			GeoQuad quad = source[index];
+			if (quad == null) {
+				continue;
+			}
+			float[] target = FORTRESS_SHELL_UVS.get(quad.direction());
+			if (target == null) {
+				remapped[index] = quad;
+				continue;
+			}
+			GeoVertex[] vertices = quad.vertices();
+			float u0 = Float.POSITIVE_INFINITY;
+			float u1 = Float.NEGATIVE_INFINITY;
+			float v0 = Float.POSITIVE_INFINITY;
+			float v1 = Float.NEGATIVE_INFINITY;
+			for (GeoVertex vertex : vertices) {
+				u0 = Math.min(u0, vertex.texU());
+				u1 = Math.max(u1, vertex.texU());
+				v0 = Math.min(v0, vertex.texV());
+				v1 = Math.max(v1, vertex.texV());
+			}
+			float spanU = u1 - u0;
+			float spanV = v1 - v0;
+			GeoVertex[] updated = new GeoVertex[vertices.length];
+			for (int vertexIndex = 0; vertexIndex < vertices.length; vertexIndex++) {
+				GeoVertex vertex = vertices[vertexIndex];
+				float amountU = spanU <= 1.0E-8F
+						? 0.0F : (vertex.texU() - u0) / spanU;
+				float amountV = spanV <= 1.0E-8F
+						? 0.0F : (vertex.texV() - v0) / spanV;
+				float targetU = target[0] + (target[2] - target[0]) * amountU;
+				float targetV = target[1] + (target[3] - target[1]) * amountV;
+				updated[vertexIndex] = vertex.withUVs(
+						targetU / FORTRESS_TEXTURE_SIZE,
+						targetV / FORTRESS_TEXTURE_SIZE);
+			}
+			remapped[index] = new GeoQuad(updated, quad.normal(),
+					quad.direction());
+		}
+		return new GeoCube(remapped, cube.pivot(), cube.rotation(),
+				cube.size(), cube.inflate(), cube.mirror());
 	}
 
 	private static float lastFireScaleY = -1.0F;

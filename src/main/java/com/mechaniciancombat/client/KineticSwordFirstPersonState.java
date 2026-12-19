@@ -5,19 +5,22 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 
 /**
- * 把现有动能剑状态机解析成第一人称渲染器要播的动画。
- * 不改变任何玩法状态。
+ * Resolves the existing Kinetic Sword state machine into the animation played
+ * by the camera-space first-person renderer. Gameplay state is never changed.
  */
 public final class KineticSwordFirstPersonState {
 	public record Snapshot(String animation, long revision, double speed) {
 	}
 
-	private static volatile Snapshot snapshot = new Snapshot("idle", 0L, 1.0D);
+	private static volatile Snapshot snapshot =
+			new Snapshot("idle", 0L, 1.0D);
+	private static volatile double animationTick;
 
 	public static Snapshot resolve(LocalPlayer player) {
 		int id = player.getId();
 		GunClientState.Entry gun = GunClientState.get(id);
-		SoulAnchorSkillClientState.Entry anchor = SoulAnchorSkillClientState.get(id);
+		SoulAnchorSkillClientState.Entry anchor =
+				SoulAnchorSkillClientState.get(id);
 
 		if (anchor != null && anchor.swordSkill()) {
 			String name = SoulAnchorSkillClientState.animationName(id);
@@ -32,53 +35,65 @@ public final class KineticSwordFirstPersonState {
 			} else {
 				String name = player.getDeltaMovement().y > 0.01D
 						? "chain_drag_sword" : "chain_drag_sword_fall";
-				return new Snapshot(name, gun == null ? 0L : gun.shotSeq, 1.0D);
+				return new Snapshot(name, gun == null ? 0L : gun.shotSeq,
+						1.0D);
 			}
 		}
 
 		long revision = gun == null ? 0L : gun.shotSeq;
 		String name;
-		if (gun != null && (gun.state == TkGun.State.ROLL || gun.state == TkGun.State.ROLL_TO_IDLE)) {
-			// 翻滚连斩：状态保持 ROLL，但第一人称播放六段攻击片段。
-			if (gun.kineticRollCombo && gun.state == TkGun.State.ROLL) {
-				name = "GS_ATK_" + Math.max(1, Math.min(6, gun.shotIndex));
-			} else {
-				name = gun.state == TkGun.State.ROLL ? "GS_run" : "idle";
-			}
-		} else if (gun != null && gun.state == TkGun.State.MELEE) {
+		boolean movingInput = player.onGround()
+				&& (TkGunClient.hasMovementInput(id) || TkGunClient.isMoving(id));
+		boolean earlyExitMelee = gun != null && gun.state == TkGun.State.MELEE
+				&& gun.meleeReturning && movingInput
+				&& gun.total > 0 && gun.total - gun.elapsed <= 2;
+		boolean earlyExitLanding = gun != null && gun.state == TkGun.State.IDLE
+				&& movingInput
+				&& TkGunClient.ticks() < gun.kineticSwordLandingIdleUntil
+				&& gun.kineticSwordLandingIdleUntil - TkGunClient.ticks() <= 2;
+		if (gun != null && gun.state == TkGun.State.FALL_ATTACK) {
+			name = gun.kineticSwordRunJump ? "GS_run_fall" : "GS_ATK_6_EX2";
+		} else if (gun != null && gun.state == TkGun.State.SKILL_JUMP) {
+			name = GunClientState.kineticSwordJumpAnimation(
+					id, gun.kineticSwordRunJump);
+		} else if (gun != null && gun.state == TkGun.State.MELEE && !earlyExitMelee) {
 			int step = Math.max(1, Math.min(6, gun.shotIndex));
-			if (gun.kineticDraft) {
-				name = step == 2 ? "GS_ATK_2-3_draft" : "GS_ATK_4-5_draft";
-			} else if (gun.kineticSwordSpecial > 0 && !gun.meleeReturning) {
-				name = TkGun.kineticSwordSpecialAnimation(
-						Math.max(2, Math.min(8, gun.kineticSwordSpecial)));
-			} else if (gun.meleeReturning && gun.kineticSwordSpecial > 0) {
-				name = TkGun.kineticSwordBackIdleAnimation(step, gun.kineticSwordSpecial);
-			} else {
-				name = "GS_ATK_" + step + (gun.meleeReturning ? "_back-idle" : "");
-			}
-		} else if (!player.onGround()) {
-			boolean runJump = gun != null && gun.kineticRunJump;
-			name = player.getDeltaMovement().y > 0.01D
-					? (runJump ? "GS_run_jump" : "jump")
-					: (runJump ? "GS_run_fall" : "fall");
+			name = gun.meleeReturning
+					? TkGun.kineticSwordBackIdleAnimation(
+							step, gun.kineticSwordSpecial)
+					: gun.kineticSwordAccelerationAttack
+							? "GS_run_ATK"
+							: gun.kineticSwordSpecial > 0
+									? TkGun.kineticSwordSpecialAnimation(
+											gun.kineticSwordSpecial)
+									: "GS_ATK_" + step;
 		} else if (gun != null && gun.state == TkGun.State.IDLE
-				&& TkGunClient.ticks() < gun.kineticSwordLandingIdleUntil) {
-			// r993/r994：落地后 6 tick 停在收势尾帧，否则第一人称会立刻切回 idle/GS_run。
-			name = "fall_back-idle";
+				&& player.onGround()
+				&& TkGunClient.ticks() < gun.kineticSwordLandingIdleUntil
+				&& !earlyExitLanding) {
+			name = gun.kineticSwordLandingFromRunJump
+					? "run_fall_back-idle" : "fall_back-idle";
+		} else if (!player.onGround()) {
+			boolean boostedAir = gun != null
+					&& (gun.kineticSwordRunJump || GunClientState.dashing(id));
+			name = GunClientState.kineticSwordJumpAnimation(id, boostedAir);
 		} else {
 			String walk = TkGunClient.walkAnimation(id);
-			boolean moving = TkGunClient.isMoving(id) || TkGunClient.hasMovementInput(id);
+			boolean hasInput = TkGunClient.hasMovementInput(id);
+			boolean moving = TkGunClient.isMoving(id) || hasInput;
 			boolean sprintInput = player.isSprinting();
 			Minecraft client = Minecraft.getInstance();
-			if (player == client.player) {
-				sprintInput = sprintInput || client.options.keySprint.isDown();
-			}
+			boolean localPlayer = player == client.player;
+			boolean dashActive = GunClientState.dashing(id);
 			double horizontalSpeed = player.getDeltaMovement().horizontalDistance();
-			boolean running = moving && ("run".equals(walk) || sprintInput || horizontalSpeed >= 0.25D);
+			boolean running = (!localPlayer || hasInput) && moving
+					&& dashActive
+					&& (walk != null && "run".equals(walk)
+							|| sprintInput || horizontalSpeed >= 0.25D);
 			if (running) {
 				name = "GS_run";
-			} else if (walk != null && walk.startsWith("walk_")) {
+			} else if ((!localPlayer || hasInput)
+					&& walk != null && walk.startsWith("walk_")) {
 				name = "GS_" + walk;
 			} else {
 				name = "idle";
@@ -87,62 +102,36 @@ public final class KineticSwordFirstPersonState {
 		return new Snapshot(name, revision, speedFor(id, name, gun));
 	}
 
-	private static double speedFor(int id, String name, GunClientState.Entry gun) {
-		if (MeleeImpactClientState.freezesAnimation(id)) {
-			return 0.0D;
-		}
-		// 翻滚按 Combat Roll 的实际时长压缩播放，和第三人称 `roll` 的换算一致。
-		if ("roll".equals(name)) {
-			return 12.0D / Math.max(1, com.mechaniciancombat.CombatRollHook.ROLL_DURATION);
-		}
-		// 真实翻滚期间播放持剑奔跑片段：按 1 倍速循环，避免走路采样为 0 时冻帧。
-		if ("GS_run".equals(name) && gun != null
-				&& (gun.state == TkGun.State.ROLL || gun.state == TkGun.State.ROLL_TO_IDLE)) {
-			return 1.0D;
-		}
-		if (gun != null && gun.kineticRollCombo) {
-			return TkGun.KINETIC_SWORD_ROLL_COMBO_SPEED;
-		}
+	private static double speedFor(int id, String name,
+			GunClientState.Entry gun) {
 		if (name.startsWith("GS_walk_") || "GS_run".equals(name)) {
 			return TkGunClient.walkAnimationSpeed(id);
 		}
-		// r993/r994：近战片段按"基础时长 / 本段实际时长"调速，加速段与 draft 保持 1.0。
-		if (name.startsWith("GS_ATK_") && gun != null) {
-			return attackAnimationSpeed(gun);
-		}
-		return 1.0D;
-	}
-
-	/**
-	 * Shared by both first-person and third-person kinetic sword animation, plus
-	 * the slash-effect clock. The server shortens later combo rounds, so all
-	 * three must use the same multiplier or the sound/effect lags the pose.
-	 */
-	public static double attackAnimationSpeed(GunClientState.Entry gun) {
-		if (gun == null) {
-			return 1.0D;
-		}
-		if (gun.kineticRollCombo) {
-			return TkGun.KINETIC_SWORD_ROLL_COMBO_SPEED;
-		}
-		if (gun.kineticAccelerationAttack || gun.kineticDraft) {
-			return 1.0D;
-		}
-		if (gun.kineticSwordSpecial == TkGun.KINETIC_SWORD_SPECIAL_EX
-				&& gun.kineticSwordExHit) {
-			return TkGun.KINETIC_SWORD_EX_HIT_ANIM_SPEED;
-		}
-		if (gun.state == TkGun.State.MELEE && !gun.meleeReturning
-				&& gun.kineticSwordSpecial <= 0
-				&& gun.shotIndex >= 2 && gun.shotIndex <= 5) {
-			int baseTicks = TkGun.KINETIC_SWORD_ATTACK_TICKS[gun.shotIndex - 1];
-			return baseTicks / (double) Math.max(1, gun.total);
+		if ((name.startsWith("GS_ATK_")
+				|| "GS_run_ATK".equals(name)) && gun != null) {
+			if (gun.kineticSwordAccelerationAttack) {
+				return 1.0D;
+			}
+			if (gun.state == TkGun.State.MELEE
+					&& !gun.meleeReturning
+					&& gun.kineticSwordSpecial == TkGun.KINETIC_SWORD_SPECIAL_EX
+					&& gun.kineticSwordExHit) {
+				return TkGun.KINETIC_SWORD_EX_HIT_ANIM_SPEED;
+			}
+			if (gun.state == TkGun.State.MELEE
+					&& gun.kineticSwordSpecial <= 0
+					&& gun.shotIndex >= 2 && gun.shotIndex <= 5) {
+				int baseTicks = TkGun.KINETIC_SWORD_ATTACK_TICKS[
+						gun.shotIndex - 1];
+				return baseTicks / (double) Math.max(1, gun.total);
+			}
 		}
 		return 1.0D;
 	}
 
 	public static void update(Snapshot value) {
-		snapshot = value == null ? new Snapshot("idle", 0L, 1.0D) : value;
+		snapshot = value == null
+				? new Snapshot("idle", 0L, 1.0D) : value;
 	}
 
 	public static String animationName() {
@@ -155,6 +144,19 @@ public final class KineticSwordFirstPersonState {
 
 	public static double animationSpeed() {
 		return snapshot.speed();
+	}
+
+	public static void animationTick(double value) {
+		animationTick = Math.max(0.0D, value);
+	}
+
+	public static double animationTick() {
+		return animationTick;
+	}
+
+	public static void reset() {
+		snapshot = new Snapshot("idle", 0L, 1.0D);
+		animationTick = 0.0D;
 	}
 
 	private KineticSwordFirstPersonState() {

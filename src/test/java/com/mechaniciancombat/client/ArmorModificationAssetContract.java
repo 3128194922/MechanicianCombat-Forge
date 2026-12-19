@@ -53,7 +53,7 @@ public final class ArmorModificationAssetContract {
 		}
 		java.util.Set<String> chestplateBones = boneNames(
 				"/assets/tkgun/armor_models/chestplate.bbmodel");
-		for (String bone : new String[]{"soul_chain", "pauldorn_left", "undying_totem",
+		for (String bone : new String[]{"soul_chain", "F1", "F2", "undying_totem",
 				"\u7075\u9b42\u4e4b\u951a"}) {
 			if (!chestplateBones.contains(bone)) {
 				throw new AssertionError("chestplate model missing module bone " + bone);
@@ -77,7 +77,16 @@ public final class ArmorModificationAssetContract {
 	private static java.util.Set<String> boneNames(String path) throws Exception {
 		JsonObject document = read(path);
 		java.util.Set<String> names = new java.util.HashSet<>();
-		collectBones(document.getAsJsonArray("outliner"), names);
+		if (document.has("groups")) {
+			for (com.google.gson.JsonElement element : document.getAsJsonArray("groups")) {
+				if (element.isJsonObject() && element.getAsJsonObject().has("name")) {
+					names.add(element.getAsJsonObject().get("name").getAsString());
+				}
+			}
+		}
+		if (document.has("outliner")) {
+			collectBones(document.getAsJsonArray("outliner"), names);
+		}
 		return names;
 	}
 

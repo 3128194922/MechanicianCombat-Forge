@@ -3,17 +3,26 @@ package com.mechaniciancombat.net;
 import com.mechaniciancombat.TkGun;
 import net.minecraft.network.FriendlyByteBuf;
 
-/** 跳跃推进器的跳跃键输入：按下起跳，按住持续推进。 */
-public record JumpBackpackPayload(boolean pressed) implements ModPacket {
-    public static final PacketType<JumpBackpackPayload> ID =
-            new PacketType<>(JumpBackpackPayload.class, TkGun.id("jump_backpack"));
+/** Client input for jump control, horizontal thrust, and sneak cancellation. */
+public record JumpBackpackPayload(boolean pressed, float directionX,
+		float directionZ, boolean cancel) implements ModPacket {
+	public static final PacketType<JumpBackpackPayload> ID =
+			new PacketType<>(JumpBackpackPayload.class, TkGun.id("jump_backpack"));
 
-    public static final PacketCodec<JumpBackpackPayload> CODEC = PacketCodec.of(
-            (value, buf) -> buf.writeBoolean(value.pressed()),
-            buf -> new JumpBackpackPayload(buf.readBoolean()));
+	public static final PacketCodec<JumpBackpackPayload> CODEC =
+			PacketCodec.of(
+					(value, buffer) -> {
+						buffer.writeBoolean(value.pressed());
+						buffer.writeFloat(value.directionX());
+						buffer.writeFloat(value.directionZ());
+						buffer.writeBoolean(value.cancel());
+					},
+					buffer -> new JumpBackpackPayload(buffer.readBoolean(),
+							buffer.readFloat(), buffer.readFloat(),
+							buffer.readBoolean()));
 
-    @Override
-    public PacketType<? extends ModPacket> getId() {
-        return ID;
-    }
+	@Override
+	public PacketType<? extends ModPacket> getId() {
+		return ID;
+	}
 }

@@ -8,8 +8,6 @@ import software.bernie.geckolib.model.GeoModel;
 
 public final class ArmorDressingStationGeoModel
 		extends GeoModel<ArmorDressingStationBlockEntity> {
-	private static final java.util.Set<net.minecraft.core.BlockPos> LOGGED =
-			new java.util.HashSet<>();
 	private static final ResourceLocation MODEL =
 			TkGun.id("geo/block/armor_dressing_station.geo.json");
 	private static final ResourceLocation INACTIVE_MODEL =
@@ -20,27 +18,24 @@ public final class ArmorDressingStationGeoModel
 			TkGun.id("animations/block/armor_dressing_station.animation.json");
 
 	@Override
-	public ResourceLocation getModelResource(
-			ArmorDressingStationBlockEntity animatable) {
-		if (LOGGED.add(animatable.getBlockPos())) {
-			com.mechaniciancombat.TkGun.LOGGER.info(
-					"[tkgun] 着装台模型请求 pos={} phase={}",
-					animatable.getBlockPos(), animatable.phase());
-		}
-		return animatable.phase()
-				== ArmorDressingStationBlockEntity.Phase.INACTIVE
-						? INACTIVE_MODEL : MODEL;
+	public ResourceLocation getModelResource(ArmorDressingStationBlockEntity animatable) {
+		// DRESSING and ACTIVE must share one skeleton. The compact active
+		// geometry uses different pivots for 空, 标志 and 改装桌, which makes
+		// the authored tail jump when the phase changes.
+		return switch (animatable.phase()) {
+			case INACTIVE -> INACTIVE_MODEL;
+			case DRESSING -> MODEL;
+			case ACTIVE -> MODEL;
+		};
 	}
 
 	@Override
-	public ResourceLocation getTextureResource(
-			ArmorDressingStationBlockEntity animatable) {
+	public ResourceLocation getTextureResource(ArmorDressingStationBlockEntity animatable) {
 		return TEXTURE;
 	}
 
 	@Override
-	public ResourceLocation getAnimationResource(
-			ArmorDressingStationBlockEntity animatable) {
+	public ResourceLocation getAnimationResource(ArmorDressingStationBlockEntity animatable) {
 		return ANIMATION;
 	}
 

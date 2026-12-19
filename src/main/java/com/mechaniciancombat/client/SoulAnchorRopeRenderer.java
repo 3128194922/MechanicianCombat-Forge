@@ -66,6 +66,10 @@ public final class SoulAnchorRopeRenderer {
 		STALL_TRANSITIONED_ANCHORS.clear();
 	}
 
+	public static void clearSession() {
+		clear();
+	}
+
 	private static void onRenderLevel(RenderLevelStageEvent event) {
 		if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES) {
 			return;

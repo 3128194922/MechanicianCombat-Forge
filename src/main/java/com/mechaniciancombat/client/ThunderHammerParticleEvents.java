@@ -4,69 +4,144 @@ import com.mechaniciancombat.TkGun;
 import com.mechaniciancombat.TkGunParticles;
 import com.mechaniciancombat.client.rig.BowgunRigRenderer;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.particles.BlockParticleOption;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.level.ClipContext;
 
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** 雷锤动画粒子关键帧的客户端桥接。 */
+/**
+ * Player-scoped bridge from authored Hammer particle keyframes to client
+ * effects. The deduplication entry is keyed by the owning player's UUID so
+ * other players' rigs can never consume or replace this state.
+ */
 public final class ThunderHammerParticleEvents {
-	private record LastEvent(long tick, String effect, String locator) {
+	private record LastEvent(long worldTick, String effect, String locator) {
 	}
 
-	private static final Map<UUID, LastEvent> LAST_EVENTS = new ConcurrentHashMap<>();
+	private static final Map<UUID, LastEvent> LAST_EVENTS =
+			new ConcurrentHashMap<>();
+	private static final Map<UUID, Long> LAST_GROUND_DUST =
+			new ConcurrentHashMap<>();
+	private static final Map<Integer, Long> PENDING_STAGE34_IMPACT =
+			new ConcurrentHashMap<>();
+	private static final Map<Integer, Long> STAGE34_IMPACT_REACHED =
+			new ConcurrentHashMap<>();
+	private static final long GROUND_DUST_REPEAT_TICKS = 5L;
+	private static final long STAGE34_HITSTOP_WINDOW_TICKS = 10L;
 
-	/**
-	 * 公共侧 `ThunderHammerFpaItem` 的关键帧回调只能经由这里取本机玩家。
-	 *
-	 * <p>`Minecraft.player` 的声明类型是 `LocalPlayer`，一旦这个字段访问出现在公共类里，
-	 * 专用服务端在注册物品（类校验）阶段就会去加载 `LocalPlayer` 并崩溃。
-	 */
-	public static boolean playForLocalPlayer(String effect, String locator) {
-		Player player = Minecraft.getInstance().player;
-		return player != null && play(player, effect, locator);
-	}
-
-	public static boolean play(Player player, String effect, String locator) {
+	public static boolean play(Player player, String effect,
+			String locator) {
 		String key = effect == null ? "" : effect.trim();
-		if (player == null || player.level() == null || !TkGun.isThunderHammer(player)) {
+		if (player == null || player.level() == null
+				|| !TkGun.isThunderHammer(player)) {
 			return false;
 		}
-		String marker = locator == null || locator.isBlank() ? "effects" : locator.trim();
-		if (!"thunder".equals(key) && !"thunder_big".equals(key)
-				&& !"energy_converge".equals(key) && !"energy_xplo".equals(key)
+		String marker = locator == null || locator.isBlank()
+				? "effects" : locator.trim();
+		if (!"thunder".equals(key)
+				&& !"thunder_big".equals(key)
+				&& !"energy_converge".equals(key)
+				&& !"energy_converge_2".equals(key)
+				&& !"energy_xplo".equals(key)
 				&& !"skill_spark".equals(key)) {
 			return false;
 		}
 		long now = player.level().getGameTime();
 		LastEvent previous = LAST_EVENTS.get(player.getUUID());
-		if (previous != null && previous.tick() == now
-				&& previous.effect().equals(key) && previous.locator().equals(marker)) {
+		if (previous != null && previous.worldTick() == now
+				&& previous.effect().equals(key)
+				&& previous.locator().equals(marker)) {
 			return true;
 		}
 		LAST_EVENTS.put(player.getUUID(), new LastEvent(now, key, marker));
-		Vec3 position = resolvePosition(player, marker);
+		Vec3 position = resolvePosition(player, key, marker);
 		switch (key) {
-			case "thunder" -> player.level().addParticle(TkGunParticles.THUNDER,
-					position.x, position.y, position.z, 0.0D, 0.0D, 0.0D);
+			case "thunder" ->
+					player.level().addParticle(
+							TkGunParticles.THUNDER,
+							position.x, position.y, position.z,
+							0.0D, 0.0D, 0.0D);
 			case "thunder_big" -> {
-				boolean charge = "EFFECT_1".equals(marker) || "EFFECT_2".equals(marker);
-				player.level().addParticle(charge ? TkGunParticles.THUNDER_BIG_CHARGE
+				boolean chargeLocator = "EFFECT_1".equals(marker)
+						|| "EFFECT_2".equals(marker);
+				if (!chargeLocator && "effects".equals(marker)) {
+					STAGE34_IMPACT_REACHED.put(player.getId(), now);
+					Minecraft client = Minecraft.getInstance();
+					boolean localFirstPerson = client.player == player
+							&& client.options.getCameraType().isFirstPerson();
+					if (localFirstPerson) {
+						// In first-person, BowgunRigRenderer hides the local third-person
+						// rig and the FPA item renderer is in camera-local space. Compute
+						// the ground impact directly ahead of the player at the authored
+						// hammer slam distance so it always matches the server strike.
+						emitStage34GroundImpact(player, now,
+								resolveFirstPersonSlamPosition(player));
+						return true;
+					}
+					// In third-person, defer until this exact render frame finishes
+					// updating the "effects" bone world position after super.renderRecursively.
+					PENDING_STAGE34_IMPACT.put(player.getId(), now);
+					return true;
+				}
+				player.level().addParticle(
+						chargeLocator
+								? TkGunParticles.THUNDER_BIG_CHARGE
 								: TkGunParticles.THUNDER_BIG,
-						position.x, position.y, position.z, 0.0D, 0.0D, 0.0D);
-			}
-			case "energy_converge" -> {
-				if (!EnergyParticle.spawnAttached(player, position, marker)) {
-					player.level().addParticle(TkGunParticles.ENERGY_CONVERGE,
-							position.x, position.y, position.z, 0.0D, 0.0D, 0.0D);
+						position.x, position.y, position.z,
+						0.0D, 0.0D, 0.0D);
+				// Stage 3/4 uses one authored ground impact, independent of
+				// entities struck while the launched targets travel.
+				if (!chargeLocator
+						&& claimGroundDust(player, now)
+						&& player.level() instanceof ClientLevel world) {
+					RoundAttackClientState.spawnFixed(player, position,
+							"GH-EX_ATK_stage3/4");
+					spawnSmashAttackParticles(world,
+							groundBlockPos(world, position), 750);
 				}
 			}
-			case "energy_xplo" -> player.level().addParticle(TkGunParticles.ENERGY_XPLO,
-					position.x, position.y, position.z, 0.0D, 0.0D, 0.0D);
-			case "skill_spark" -> player.level().addParticle(TkGunParticles.SKILL_SPARK,
-					position.x, position.y, position.z, 0.0D, 0.0D, 0.0D);
+			case "energy_converge" -> {
+				if (!EnergyParticle.spawnAttached(
+						player, position, marker, 1.0F)) {
+					player.level().addParticle(
+							TkGunParticles.ENERGY_CONVERGE,
+							position.x, position.y, position.z,
+							0.0D, 0.0D, 0.0D);
+				}
+			}
+			case "energy_converge_2" -> {
+				if (!GolemEnergyParticle.spawnAttachedToPlayer(
+						player, position, marker, 1.0F)) {
+					player.level().addParticle(
+							TkGunParticles.GOLEM_ENERGY_CONVERGE_2,
+							position.x, position.y, position.z,
+							player.getId(), 1.0D, 0.0D);
+				}
+			}
+			case "energy_xplo" -> player.level().addParticle(
+					TkGunParticles.ENERGY_XPLO,
+					position.x, position.y, position.z,
+					0.0D, 0.0D, 0.0D);
+			case "skill_spark" -> {
+				if (!SkillSparkParticle.spawnAttached(player, position,
+						marker, ThunderHammerFirstPersonState
+								.animationName())) {
+					player.level().addParticle(
+							TkGunParticles.SKILL_SPARK,
+							position.x, position.y, position.z,
+							0.0D, 0.0D, 0.0D);
+				}
+			}
 			default -> {
 				return false;
 			}
@@ -74,26 +149,179 @@ public final class ThunderHammerParticleEvents {
 		return true;
 	}
 
-	public static void clear() {
-		LAST_EVENTS.clear();
+	/**
+	 * Flushes a deferred stage 3/4 ground impact immediately after the current
+	 * frame resolves the live world position of the hammer's {@code effects} bone.
+	 */
+	public static void onEffectsLocatorUpdated(Player player,
+			Vec3 effectsWorldPos) {
+		if (player == null || effectsWorldPos == null
+				|| player.level() == null) {
+			return;
+		}
+		Long queuedTick = PENDING_STAGE34_IMPACT.remove(player.getId());
+		if (queuedTick == null) {
+			return;
+		}
+		long now = player.level().getGameTime();
+		if (Math.abs(now - queuedTick) > 2L) {
+			return;
+		}
+		emitStage34GroundImpact(player, now,
+				snapToGround(player, effectsWorldPos));
 	}
 
+	/**
+	 * True once GH-EX_ATK_stage3/4 has actually reached its ground-impact
+	 * keyframe, preventing hitstop from freezing the hammer mid-air before contact.
+	 */
+	public static boolean isStage34ImpactReached(Player player) {
+		if (player == null || player.level() == null) {
+			return false;
+		}
+		Long reached = STAGE34_IMPACT_REACHED.get(player.getId());
+		if (reached == null) {
+			return false;
+		}
+		long age = player.level().getGameTime() - reached;
+		return age >= 0L && age <= STAGE34_HITSTOP_WINDOW_TICKS;
+	}
+
+	private static void emitStage34GroundImpact(Player player, long now,
+			Vec3 impactPos) {
+		STAGE34_IMPACT_REACHED.put(player.getId(), now);
+		if (claimGroundDust(player, now)
+				&& player.level() instanceof ClientLevel world) {
+			world.addParticle(
+					TkGunParticles.THUNDER_BIG,
+					impactPos.x, impactPos.y, impactPos.z,
+					0.0D, 0.0D, 0.0D);
+			RoundAttackClientState.spawnFixed(player, impactPos,
+					"GH-EX_ATK_stage3/4");
+			spawnSmashAttackParticles(world,
+					groundBlockPos(world, impactPos), 750);
+		}
+	}
+
+	private static void spawnSmashAttackParticles(ClientLevel world,
+			BlockPos pos, int count) {
+		BlockState state = world.getBlockState(pos);
+		if (state.isAir()) {
+			state = world.getBlockState(pos.below());
+		}
+		if (state.isAir()) {
+			return;
+		}
+		double centerX = pos.getX() + 0.5D;
+		double centerY = pos.getY() + 0.5D;
+		double centerZ = pos.getZ() + 0.5D;
+		for (int index = 0; index < count; index++) {
+			double angle = world.random.nextDouble() * Math.PI * 2.0D;
+			double radius = Math.sqrt(world.random.nextDouble()) * 3.5D;
+			double x = centerX + Math.cos(angle) * radius;
+			double z = centerZ + Math.sin(angle) * radius;
+			double y = centerY + world.random.nextDouble() * 0.35D;
+			if ((index & 3) == 0) {
+				world.addParticle(ParticleTypes.CAMPFIRE_COSY_SMOKE,
+						x, y, z,
+						(centerX - x) * 0.03D,
+						0.06D + world.random.nextDouble() * 0.08D,
+						(centerZ - z) * 0.03D);
+			} else {
+				world.addParticle(new BlockParticleOption(
+								ParticleTypes.BLOCK, state),
+						x, y, z,
+						(centerX - x) * 0.08D,
+						0.08D + world.random.nextDouble() * 0.1D,
+						(centerZ - z) * 0.08D);
+			}
+		}
+	}
+
+	private static Vec3 resolveFirstPersonSlamPosition(Player player) {
+		double yawRad = Math.toRadians(player.getYRot());
+		double forwardX = -Math.sin(yawRad);
+		double forwardZ = Math.cos(yawRad);
+		Vec3 raw = player.position().add(
+				forwardX * TkGun.THUNDER_HAMMER_EX_STAGE34_FORWARD_OFFSET,
+				0.25D,
+				forwardZ * TkGun.THUNDER_HAMMER_EX_STAGE34_FORWARD_OFFSET);
+		return snapToGround(player, raw);
+	}
+
+	public static void clear() {
+		LAST_EVENTS.clear();
+		LAST_GROUND_DUST.clear();
+		PENDING_STAGE34_IMPACT.clear();
+		STAGE34_IMPACT_REACHED.clear();
+		EnergyParticle.clearAllAttached();
+		GolemEnergyParticle.clearAllAttached();
+	}
+
+	/** Stops every converge particle currently attached to this player. */
 	public static void clearConverge(Player player) {
 		if (player == null) {
 			return;
 		}
+		EnergyParticle.clearAttached(player.getId());
+		GolemEnergyParticle.clearAttached(player.getId());
 		LAST_EVENTS.remove(player.getUUID());
+		LAST_GROUND_DUST.remove(player.getUUID());
+		PENDING_STAGE34_IMPACT.remove(player.getId());
+		STAGE34_IMPACT_REACHED.remove(player.getId());
 	}
 
-	private static Vec3 resolvePosition(Player player, String locator) {
-		Vec3 position = "effects".equals(locator) || "EFFECT_1".equals(locator)
-				|| "EFFECT_2".equals(locator)
-				? BowgunRigRenderer.effectsPosition(player.getId())
-				: BowgunRigRenderer.locatorPosition(player.getId());
+	/**
+	 * First-person and third-person render paths can observe the same authored
+	 * keyframe one tick apart. Keep the world impact single-shot per attack
+	 * while still allowing the next stage, roughly one second later.
+	 */
+	private static boolean claimGroundDust(Player player, long now) {
+		Long previous = LAST_GROUND_DUST.put(player.getUUID(), now);
+		return previous == null
+				|| now - previous > GROUND_DUST_REPEAT_TICKS;
+	}
+
+	/**
+	 * A raycast hit lies exactly on a collision surface. Flooring it directly
+	 * commonly selects the air block above the ground, whose DUST_PILLAR has
+	 * no visible block texture. Step just below the surface and fall back one
+	 * block if the selected position is still air.
+	 */
+	private static BlockPos groundBlockPos(ClientLevel world,
+			Vec3 position) {
+		BlockPos pos = BlockPos.containing(position.x,
+				position.y - 0.01D, position.z);
+		return world.getBlockState(pos).isAir() ? pos.below() : pos;
+	}
+
+	private static Vec3 resolvePosition(Player player,
+			String effect, String locator) {
+		int playerId = player.getId();
+		Vec3 position = BowgunRigRenderer.authoredEffectPosition(
+				playerId, locator);
 		if (position != null) {
+			if ("thunder_big".equals(effect)
+					&& "effects".equals(locator)) {
+				return snapToGround(player, position);
+			}
 			return position;
 		}
-		return player.getEyePosition().add(player.getViewVector(1.0F).scale(0.75D));
+		Minecraft client = Minecraft.getInstance();
+		double partialTick = client.level == null ? 1.0D
+				: client.getFrameTime();
+		return player.getEyePosition().add(player.getViewVector(
+				(float) partialTick).scale(0.75D));
+	}
+
+	private static Vec3 snapToGround(Player player, Vec3 position) {
+		Vec3 end = position.subtract(0.0D, 8.0D, 0.0D);
+		BlockHitResult hit = player.level().clip(new ClipContext(
+						position.add(0.0D, 1.0D, 0.0D),
+						end, ClipContext.Block.COLLIDER,
+						ClipContext.Fluid.NONE,
+						player));
+		return hit.getType() == HitResult.Type.BLOCK ? hit.getLocation() : position;
 	}
 
 	private ThunderHammerParticleEvents() {

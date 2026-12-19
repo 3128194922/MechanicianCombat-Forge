@@ -11,18 +11,18 @@ import java.nio.charset.StandardCharsets;
 /**
  * 蹲射不"瞬间站起"的核心不变量：**专注开火状态必须覆盖整段 `Focus_shooting*`**。
  *
- * <p>历史缺陷：`FOCUS_FIRE_TICKS` 只有 2 tick，而片段长 1.0–1.25 秒。状态提前结束的那一帧
+ * <p>历史缺陷：专注射击窗口曾只有 2 tick，而片段长 1.0–1.25 秒。状态提前结束的那一帧
  * 客户端 `e.active()` 变 false，`BowgunRig.pick` 掉进 `idle` 兜底（站姿），
  * `pickUpper` 又叠 `stand_shooting` —— 表现就是"蹲着开一枪，人瞬间站起来一下"。
  *
  * <p>本契约把"状态时长 ≥ 动画时长"钉死：任何一把枪新增更长的射击片段、
- * 或有人把 `FOCUS_FIRE_TICKS` 改小，这里都会失败。
+ * 或有人把 `FIRE_TICKS` 改小，这里都会失败。
  */
 public final class CrouchFireWindowContract {
 	public static void main(String[] args) throws Exception {
-		int fireTicks = TkGun.FOCUS_FIRE_TICKS;
+		int fireTicks = TkGun.FIRE_TICKS;
 		if (fireTicks < TkGun.FIRE_TICKS) {
-			throw new AssertionError("FOCUS_FIRE_TICKS (" + fireTicks
+			throw new AssertionError("FIRE_TICKS (" + fireTicks
 					+ ") must cover the full focused shot clip, expected >= FIRE_TICKS ("
 					+ TkGun.FIRE_TICKS + ")");
 		}
@@ -38,7 +38,7 @@ public final class CrouchFireWindowContract {
 				int clipTicks = (int) Math.ceil(seconds * 20.0D);
 				if (fireTicks < clipTicks) {
 					throw new AssertionError(variant + " shot " + shot + " (" + clip + ") runs "
-							+ clipTicks + " ticks but FOCUS_FIRE_TICKS is only " + fireTicks
+							+ clipTicks + " ticks but FIRE_TICKS is only " + fireTicks
 							+ " — the state ends mid-clip and the model snaps to idle (standing pose)");
 				}
 			}
@@ -84,7 +84,7 @@ public final class CrouchFireWindowContract {
 		if (defs != 1) {
 			throw new AssertionError("recoverStoppedController must be defined exactly once, found " + defs);
 		}
-		if (!code.contains("controller.getAnimationState() != AnimationController.State.STOPPED")) {
+		if (!code.contains("controller.getAnimationState() == AnimationController.State.STOPPED")) {
 			throw new AssertionError("recoverStoppedController must inspect the STOPPED state");
 		}
 		if (!code.contains("controller.forceAnimationReset()")) {

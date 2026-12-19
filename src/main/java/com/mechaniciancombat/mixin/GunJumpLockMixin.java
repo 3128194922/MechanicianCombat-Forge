@@ -8,19 +8,22 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Suppress ordinary jumping while a gun is held; the key is used by gun skills. */
+/** While carrying the gun, the jump key is suppressed in every state without feedback. */
 @Mixin(KeyboardInput.class)
 public abstract class GunJumpLockMixin {
 	@Inject(method = "tick(ZF)V", at = @At("TAIL"))
-	private void tkgun$lockJump(boolean slowDown, float slowDownFactor, CallbackInfo ci) {
+	private void mechaniciancombat$lockJump(boolean slowDown, float slowDownFactor, CallbackInfo ci) {
 		Minecraft client = Minecraft.getInstance();
 		boolean jumpPressed = client.player != null && client.screen == null
 				&& client.options.keyJump.isDown();
+		if (jumpPressed) {
+			com.mechaniciancombat.client.JumpBackpackClientState.handleJumpKey(
+					client, true);
+		}
 		if (!jumpPressed || GunJumpRules.canJump(client)) {
 			return;
 		}
 		KeyboardInput self = (KeyboardInput) (Object) this;
 		self.jumping = false;
-
 	}
 }

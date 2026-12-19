@@ -1,13 +1,12 @@
 package com.mechaniciancombat.client.rig;
 
 import com.mechaniciancombat.item.KineticSwordFpaItem;
-import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
-import net.minecraft.resources.ResourceLocation;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import net.minecraft.client.renderer.MultiBufferSource;
+import com.mojang.blaze3d.vertex.PoseStack;
 import software.bernie.geckolib.cache.object.GeoBone;
 import software.bernie.geckolib.cache.object.GeoCube;
 import software.bernie.geckolib.cache.object.GeoQuad;
@@ -15,34 +14,40 @@ import software.bernie.geckolib.cache.object.GeoVertex;
 import software.bernie.geckolib.renderer.GeoItemRenderer;
 import software.bernie.geckolib.renderer.layer.GeoRenderLayer;
 
-/** 动能剑第一人称挥砍特效面。 */
+
+/** First-person full-bright rendering for the Kinetic Sword rotate effect. */
 public final class KineticSwordRotateEffectItemLayer
 		extends GeoRenderLayer<KineticSwordFpaItem> {
-	private static final float ATLAS_SCALE = 64.0F / 288.0F;
+	private static final double ATLAS_SCALE = 64.0D / 288.0D;
 
-	public KineticSwordRotateEffectItemLayer(GeoItemRenderer<KineticSwordFpaItem> renderer) {
+	public KineticSwordRotateEffectItemLayer(
+			GeoItemRenderer<KineticSwordFpaItem> renderer) {
 		super(renderer);
 	}
 
 	@Override
-	public void renderForBone(PoseStack poseStack, KineticSwordFpaItem animatable,
-							  GeoBone bone, RenderType type, MultiBufferSource bufferSource,
-							  VertexConsumer buffer, float partialTick, int packedLight,
-							  int packedOverlay) {
+	public void renderForBone(PoseStack poseStack,
+			KineticSwordFpaItem animatable, GeoBone bone, RenderType type,
+			MultiBufferSource bufferSource, VertexConsumer buffer,
+			float partialTick, int packedLight, int packedOverlay) {
 		LocalPlayer player = Minecraft.getInstance().player;
-		if (player == null || bone.getCubes().isEmpty() || bone.getName() == null
-				|| !bone.getName().matches("ATK_[1-8](-2)?") || !visible(bone)) {
+		if (player == null || bone.getCubes().isEmpty()
+				|| bone.getName() == null
+				|| !bone.getName().matches("ATK_[1-8](-2)?")
+				|| !visible(bone)) {
 			return;
 		}
-		ResourceLocation texture = bone.getName().endsWith("-2")
-				? KineticSwordRotateEffectLayer.EFFECT_TEXTURE_2
-				: KineticSwordRotateEffectLayer.EFFECT_TEXTURE_1;
+		net.minecraft.resources.ResourceLocation texture =
+				bone.getName().endsWith("-2")
+						? KineticSwordRotateEffectLayer.EFFECT_TEXTURE_2
+						: KineticSwordRotateEffectLayer.EFFECT_TEXTURE_1;
 		VertexConsumer effect = bufferSource.getBuffer(
-				RenderType.entityTranslucentEmissive(texture));
+				RenderType.entityTranslucentEmissive(
+						texture, false));
 		for (GeoCube cube : bone.getCubes()) {
 			poseStack.pushPose();
-			BowgunCloseCombatEffectLayer.renderUnshadedCube(poseStack,
-					rescaleUv(cube), effect, packedOverlay);
+			BowgunCloseCombatEffectLayer.renderUnshadedCube(
+					poseStack, rescaleUv(cube), effect, packedOverlay);
 			poseStack.popPose();
 		}
 	}
@@ -65,12 +70,15 @@ public final class KineticSwordRotateEffectItemLayer
 			GeoVertex[] updated = new GeoVertex[vertices.length];
 			for (int vertex = 0; vertex < vertices.length; vertex++) {
 				updated[vertex] = vertices[vertex].withUVs(
-						vertices[vertex].texU() * ATLAS_SCALE,
-						vertices[vertex].texV() * ATLAS_SCALE);
+						(float) (vertices[vertex].texU()
+								* ATLAS_SCALE),
+						(float) (vertices[vertex].texV()
+								* ATLAS_SCALE));
 			}
-			scaled[index] = new GeoQuad(updated, quad.normal(), quad.direction());
+			scaled[index] = new GeoQuad(updated, quad.normal(),
+					quad.direction());
 		}
-		return new GeoCube(scaled, cube.pivot(), cube.rotation(), cube.size(),
-				cube.inflate(), cube.mirror());
+		return new GeoCube(scaled, cube.pivot(), cube.rotation(),
+				cube.size(), cube.inflate(), cube.mirror());
 	}
 }

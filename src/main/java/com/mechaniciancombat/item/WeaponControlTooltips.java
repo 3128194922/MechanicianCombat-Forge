@@ -2,69 +2,78 @@ package com.mechaniciancombat.item;
 
 import com.mechaniciancombat.CombatRollHook;
 import com.mechaniciancombat.TkGun;
-import net.minecraft.ChatFormatting;
+import com.mechaniciancombat.api.GunDefinition;
 import net.minecraft.network.chat.Component;
-import net.minecraft.world.item.ItemStack;
+import net.minecraft.ChatFormatting;
 
 import java.util.List;
 
-/** Adds live key-binding instructions to weapon tooltips. */
+/** Adds live key-binding instructions to expanded weapon tooltips. */
 final class WeaponControlTooltips {
-	static void addWeaponControls(List<Component> tooltip, ItemStack stack) {
+	static void addWeaponControls(List<Component> tooltip, GunDefinition definition) {
 		tooltip.add(Component.translatable(
-				"tooltip.tkgun.controls.header")
+				"tooltip.mechaniciancombat.controls.header")
 				.withStyle(ChatFormatting.GOLD));
-		boolean kineticSword = TkGun.isKineticSword(stack);
-		String id = net.minecraftforge.registries.ForgeRegistries.ITEMS
-				.getKey(stack.getItem()).getPath();
-		add(tooltip, "key.attack", kineticSword
-				? "tooltip.tkgun.controls.attack_melee"
-				: "tooltip.tkgun.controls.fire");
-		add(tooltip, "key.use", kineticSword
-				? "tooltip.tkgun.controls.special_melee"
-				: "tooltip.tkgun.controls.aim");
-		if (!kineticSword) {
-			add(tooltip, "key.sneak", "tooltip.tkgun.controls.focus");
-			add(tooltip, "key.swapOffhand",
-					"tooltip.tkgun.controls.reload");
+		boolean kineticSword = definition.id().equals(TkGun.id("kinetic_sword"));
+		boolean thunderHammer =
+				definition.id().equals(TkGun.id("thunder_hammer"));
+		if (kineticSword) {
+			add(tooltip, "key.attack",
+					"tooltip.mechaniciancombat.controls.attack_melee");
+			add(tooltip, "key.use",
+					"tooltip.mechaniciancombat.controls.special_melee");
+		} else if (thunderHammer) {
+			add(tooltip, "key.attack",
+					"tooltip.mechaniciancombat.controls.attack_hammer");
+			add(tooltip, "key.use",
+					"tooltip.mechaniciancombat.controls.hammer_ex");
+		} else {
+			add(tooltip, "key.attack",
+					"tooltip.mechaniciancombat.controls.fire");
+			if (!definition.meleeOnly()) {
+				add(tooltip, "key.use",
+						"tooltip.mechaniciancombat.controls.aim");
+				add(tooltip, "key.sneak",
+						"tooltip.mechaniciancombat.controls.focus");
+				add(tooltip, "key.swapOffhand",
+						"tooltip.mechaniciancombat.controls.reload");
+				add(tooltip, "key.mechaniciancombat.ammo_ring",
+						"tooltip.mechaniciancombat.controls.ammo_ring");
+			}
 		}
-		if (id.equals("abyssal_ancient_cannon") || id.equals("bowgun")
-				|| kineticSword) {
+		if (definition.id().equals(TkGun.id("abyssal_ancient_cannon"))
+				|| definition.id().equals(TkGun.id("bowgun"))
+				|| kineticSword || thunderHammer) {
 			add(tooltip, "key.jump",
-					"tooltip.tkgun.controls.skill_jump");
+					"tooltip.mechaniciancombat.controls.skill_jump");
 		}
+		tooltip.add(Component.translatable(
+				"tooltip.mechaniciancombat.controls.common_header")
+				.withStyle(ChatFormatting.DARK_AQUA));
+		add(tooltip, "key.mechaniciancombat.backpack_action",
+				"tooltip.mechaniciancombat.controls.backpack");
 		add(tooltip, "key.sprint",
-				"tooltip.tkgun.controls.anchor");
-		add(tooltip, CombatRollHook.isInstalled()
-						? "keybinds.combat_roll.roll"
-						: "key.tkgun.roll",
-				"tooltip.tkgun.controls.dodge");
-		add(tooltip, "key.tkgun.backpack_action",
-				"tooltip.tkgun.controls.backpack");
-		if (!kineticSword) {
-			add(tooltip, "key.tkgun.ammo_ui",
-					"tooltip.tkgun.controls.ammo_ring");
-		}
+				"tooltip.mechaniciancombat.controls.dodge");
 	}
 
 	static void addHunterSpearControls(List<Component> tooltip) {
 		tooltip.add(Component.translatable(
-				"tooltip.tkgun.controls.header")
+				"tooltip.mechaniciancombat.controls.header")
 				.withStyle(ChatFormatting.GOLD));
 		add(tooltip, "key.use",
-				"tooltip.tkgun.controls.hunter_deploy");
+				"tooltip.mechaniciancombat.controls.hunter_deploy");
 		add(tooltip, "key.use",
-				"tooltip.tkgun.controls.hunter_recover");
+				"tooltip.mechaniciancombat.controls.hunter_recover");
 	}
 
-	private static void add(List<Component> tooltip, String key,
-			String action) {
+	private static void add(List<Component> tooltip, String key, String action) {
 		tooltip.add(Component.literal("• ")
 				.withStyle(ChatFormatting.DARK_GRAY)
-				.append(Component.keybind(key).withStyle(ChatFormatting.GOLD))
-				.append(Component.literal(" ").withStyle(ChatFormatting.GRAY))
-				.append(Component.translatable(action)
-						.withStyle(ChatFormatting.GRAY)));
+				.append(Component.translatable(
+						"tooltip.mechaniciancombat.controls.entry",
+						Component.keybind(key).withStyle(ChatFormatting.GOLD),
+						Component.translatable(action).withStyle(ChatFormatting.GRAY))
+						.withStyle(ChatFormatting.DARK_GRAY)));
 	}
 
 	private WeaponControlTooltips() {

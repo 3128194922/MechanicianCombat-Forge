@@ -3,7 +3,7 @@ package com.mechaniciancombat.net;
 import com.mechaniciancombat.TkGun;
 import net.minecraft.network.FriendlyByteBuf;
 
-/** 可视化配方编辑器的翻页 / 保存 / 删除请求。 */
+/** Page, save, or delete request from the visual recipe editor. */
 public record RecipeEditorActionPayload(int action, int page, boolean shaped,
 										String recipeId, float experience,
 										int cookingTime) implements ModPacket {
@@ -11,22 +11,30 @@ public record RecipeEditorActionPayload(int action, int page, boolean shaped,
 	public static final int ACTION_SAVE = 1;
 	public static final int ACTION_DELETE = 2;
 	private static final int MAX_RECIPE_ID_LENGTH = 128;
-
 	public static final PacketType<RecipeEditorActionPayload> ID =
 			new PacketType<>(RecipeEditorActionPayload.class, TkGun.id("recipe_editor_action"));
+	public static final PacketCodec<RecipeEditorActionPayload> CODEC =
+			PacketCodec.of(RecipeEditorActionPayload::write,
+					RecipeEditorActionPayload::read);
 
-	public static final PacketCodec<RecipeEditorActionPayload> CODEC = PacketCodec.of(
-			(value, buf) -> {
-				buf.writeVarInt(value.action());
-				buf.writeVarInt(value.page());
-				buf.writeBoolean(value.shaped());
-				buf.writeUtf(value.recipeId() == null ? "" : value.recipeId(), MAX_RECIPE_ID_LENGTH);
-				buf.writeFloat(value.experience());
-				buf.writeVarInt(value.cookingTime());
-			},
-			buf -> new RecipeEditorActionPayload(buf.readVarInt(), buf.readVarInt(),
-					buf.readBoolean(), buf.readUtf(MAX_RECIPE_ID_LENGTH),
-					buf.readFloat(), buf.readVarInt()));
+	private static void write(RecipeEditorActionPayload payload,
+			FriendlyByteBuf buffer) {
+		buffer.writeVarInt(payload.action());
+		buffer.writeVarInt(payload.page());
+		buffer.writeBoolean(payload.shaped());
+		buffer.writeUtf(payload.recipeId(), MAX_RECIPE_ID_LENGTH);
+		buffer.writeFloat(payload.experience());
+		buffer.writeVarInt(payload.cookingTime());
+	}
+
+	private static RecipeEditorActionPayload read(FriendlyByteBuf buffer) {
+		return new RecipeEditorActionPayload(buffer.readVarInt(),
+				buffer.readVarInt(),
+				buffer.readBoolean(),
+				buffer.readUtf(MAX_RECIPE_ID_LENGTH),
+				buffer.readFloat(),
+				buffer.readVarInt());
+	}
 
 	@Override
 	public PacketType<? extends ModPacket> getId() {

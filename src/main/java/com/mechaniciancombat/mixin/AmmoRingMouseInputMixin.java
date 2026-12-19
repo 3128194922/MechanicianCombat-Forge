@@ -12,9 +12,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 /** Captures the mouse press before vanilla input state and focus locks run. */
 @Mixin(MouseHandler.class)
 public abstract class AmmoRingMouseInputMixin {
-	@Inject(method = "onPress", at = @At("HEAD"))
-	private void tkgun$captureAmmoRingMouse(long window, int button,
-			int action, int modifiers, CallbackInfo ci) {
+	@Inject(method = "onPress(JIII)V", at = @At("HEAD"))
+	private void mechaniciancombat$captureAmmoRingMouse(
+			long window, int button, int action, int modifiers,
+			CallbackInfo ci) {
 		if (action == GLFW.GLFW_PRESS) {
 			TkGunClient.handleAmmoRingRawInput(
 					InputConstants.Type.MOUSE.getOrCreate(button));

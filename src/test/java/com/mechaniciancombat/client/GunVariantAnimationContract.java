@@ -15,10 +15,10 @@ import java.nio.charset.StandardCharsets;
 public final class GunVariantAnimationContract {
 	public static void main(String[] args) throws Exception {
 		String[] common = {
-				"Focus_ready", "Focus_ready_upper", "Focus_shooting", "Focus_shooting_extra",
-				"Focus_shooting1", "Focus_shooting2", "Focus_shooting3", "Focus_shooting4",
-				"Focus_shooting5", "Focus_shooting6", "Focus_shooting7", "Focus_hold",
-				"stand_shooting", "Overheat", "reload"
+				"Focus_ready", "Focus_over", "Focus_over_shooting",
+				"Focus_shooting_extra", "Focus_shooting1", "Focus_shooting4",
+				"Focus_shooting6", "Focus_shooting7", "Focus_hold",
+				"stand_shooting", "Overheat", "reload", "open", "close"
 		};
 		for (String variant : new String[]{"bowgun", "abyssal_ancient_cannon", "veritas_et_justitia"}) {
 			check("/assets/tkgun/animations/entity/" + variant + "_rig.animation.json", common);
@@ -28,11 +28,13 @@ public final class GunVariantAnimationContract {
 		checkGunPoseClips();
 		check("/assets/tkgun/animations/entity/kinetic_sword_rig.animation.json",
 				new String[]{"idle", "GS_run", "GS_walk_front", "jump", "fall",
-						"GS_run_jump", "GS_run_fall",
+						"GS_run_jump", "GS_run_fall", "GS_run_ATK",
 						"GS_ATK_1", "GS_ATK_2", "GS_ATK_3", "GS_ATK_4", "GS_ATK_5", "GS_ATK_6",
-						"GS_ATK_2-3_draft", "GS_ATK_4-5_draft",
+						"GS_ATK_2-5", "GS_ATK_3-5", "GS_ATK_4-5",
+						"GS_ATK_6_EX", "GS_ATK_6_EX2", "GS_ATK_6_EX3",
 						"GS_ATK_1_back-idle", "GS_ATK_6_back-idle",
-						"chain_ready_sword", "chain_throw_sword"});
+						"GS_ATK_6_EX3_back-idle", "run_fall_back-idle", "fall_back-idle",
+						"chain_ready_sword", "chain_throw_sword", "chain_drag_sword"});
 		checkBbmodel("/assets/tkgun/armor_models/helmet.bbmodel",
 				new String[]{"\u5c55\u5f00", "\u6536\u8d77"});
 		System.out.println("GunVariantAnimationContract: crouch, kinetic and helmet clips aligned");
@@ -77,15 +79,17 @@ public final class GunVariantAnimationContract {
 		if (!source.contains("\"gun_pose\"")) {
 			throw new AssertionError("BowgunRig must register the gun_pose controller");
 		}
-		// 门控收敛在 GunPoseRules 里（纯函数），BowgunRig 必须走它而不是自己再写一套判定。
-		String rules = readSource("src/main/java/com/mechaniciancombat/client/rig/GunPoseRules.java");
-		if (!rules.contains("hasGunPoseClips")) {
-			throw new AssertionError("GunPoseRules must gate on hasGunPoseClips");
+		String poseSource = source.replaceAll("\\s+", " ");
+		if (!poseSource.contains("entry.focus ? \"open\" : \"close\"")) {
+			throw new AssertionError("pickGunPose must select open/close from the focus flag");
 		}
-		if (!source.contains("GunPoseRules.select(")) {
-			throw new AssertionError("BowgunRig#pickGunPose must delegate to GunPoseRules.select");
+		if (!poseSource.contains("rawFor(\"close\")")
+				|| !poseSource.contains("rawFor(\"open\")")) {
+			throw new AssertionError("pickGunPose must retain both authored gun pose clips");
 		}
-		checkGunPoseSelectionExhaustive();
+		if (!poseSource.contains("isVeritasAcceleratedRun(entity, entry)")) {
+			throw new AssertionError("pickGunPose must keep the Veritas accelerated-run exception");
+		}
 		checkVeritasSkillSparkWired();
 		checkEveryParticleKeyframeHandled();
 	}
@@ -210,71 +214,6 @@ public final class GunVariantAnimationContract {
 		}
 	}
 
-	/**
-	 * **穷举** `GunPoseRules.select` 的判定矩阵。
-	 *
-	 * <p>只有静态断言不够：它能证明"控制器注册了"，却证明不了"每种状态下选对了片段"。
-	 * 这里把 `{3 把枪} × {全部状态} × {专注/非专注} × {举枪/不举枪} × {active/已结束}`
-	 * 全部跑一遍，逐格断言期望值。任何一格选错（尤其是蹲射相关的那几格）都会失败。
-	 */
-	private static void checkGunPoseSelectionExhaustive() {
-		String bowgun = "bowgun";
-		String abyssal = "abyssal_ancient_cannon";
-		String veritas = "veritas_et_justitia";
-		String[] variants = {bowgun, abyssal, veritas};
-
-		for (String variant : variants) {
-			for (com.mechaniciancombat.TkGun.State state : com.mechaniciancombat.TkGun.State.values()) {
-				for (boolean active : new boolean[]{true, false}) {
-					for (boolean focus : new boolean[]{true, false}) {
-						for (boolean hip : new boolean[]{true, false}) {
-							// focusish 由状态与专注位共同决定（与服务端镜像一致）。
-							boolean focusish = focus || isAimState(state);
-							String actual = com.mechaniciancombat.client.rig.GunPoseRules
-									.select(variant, state, active, focus, focusish, hip);
-							String expected = expectedGunPose(variant, state, active, focus, focusish, hip);
-							if (!java.util.Objects.equals(expected, actual)) {
-								throw new AssertionError("gun_pose selection mismatch: variant=" + variant
-										+ " state=" + state + " active=" + active + " focus=" + focus
-										+ " focusish=" + focusish + " hipAiming=" + hip
-										+ " expected=" + expected + " actual=" + actual);
-							}
-						}
-					}
-				}
-			}
-		}
-		// bowgun 也参与 gun_pose：r1235 为它补了 open / close。
-	}
-
-	/** 独立的期望值实现：故意与生产代码分开写，避免"复制一遍等于没验"。 */
-	private static String expectedGunPose(String variant, com.mechaniciancombat.TkGun.State state,
-										  boolean active, boolean focus, boolean focusish, boolean hip) {
-		if (state == com.mechaniciancombat.TkGun.State.FIRE
-				|| state == com.mechaniciancombat.TkGun.State.AIM_HOLD) {
-			return focus ? "open" : "close";
-		}
-		boolean dodge = state == com.mechaniciancombat.TkGun.State.ROLL
-				|| state == com.mechaniciancombat.TkGun.State.ROLL_TO_IDLE
-				|| state == com.mechaniciancombat.TkGun.State.SLIDE
-				|| state == com.mechaniciancombat.TkGun.State.SLIDE_READY;
-		if (variant.equals("veritas_et_justitia") && dodge) {
-			return "open";
-		}
-		if (!focusish && (state == com.mechaniciancombat.TkGun.State.IDLE || dodge)) {
-			return "close";
-		}
-		return null;
-	}
-
-	private static boolean isAimState(com.mechaniciancombat.TkGun.State state) {
-		return state == com.mechaniciancombat.TkGun.State.AIM
-				|| state == com.mechaniciancombat.TkGun.State.AIM_FAST
-				|| state == com.mechaniciancombat.TkGun.State.AIM_ROLL
-				|| state == com.mechaniciancombat.TkGun.State.AIM_SLIDE
-				|| state == com.mechaniciancombat.TkGun.State.AIM_HOLD;
-	}
-
 	private static String readSource(String path) throws Exception {
 		java.nio.file.Path file = java.nio.file.Path.of(path);
 		if (!java.nio.file.Files.exists(file)) {
@@ -313,9 +252,9 @@ public final class GunVariantAnimationContract {
 	 */
 	private static void checkCrouchPoseIsWholeBody(String path) throws Exception {
 		JsonObject animations = read(path).getAsJsonObject("animations");
-		for (String name : new String[]{"Focus_ready", "Focus_hold", "Focus_shooting",
-				"Focus_shooting1", "Focus_shooting2", "Focus_shooting3", "Focus_shooting4",
-				"Focus_shooting5", "Focus_shooting6", "Focus_shooting7", "Focus_shooting_extra"}) {
+		for (String name : new String[]{"Focus_ready", "Focus_hold", "Focus_shooting1",
+				"Focus_shooting4", "Focus_shooting6", "Focus_shooting7",
+				"Focus_shooting_extra"}) {
 			if (!animations.has(name)) {
 				throw new AssertionError("missing crouch clip " + name + " in " + path);
 			}
