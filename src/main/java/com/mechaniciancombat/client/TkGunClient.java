@@ -2262,8 +2262,8 @@ public class TkGunClient implements ClientModInitializer {
 		if (client == null || client.options == null) {
 			return;
 		}
-		boolean redirected = net.fabricmc.loader.api.FabricLoader.getInstance()
-				.isModLoaded("shouldersurfing")
+		boolean redirected = net.minecraftforge.fml.ModList.get()
+				.isLoaded("shouldersurfing")
 				&& ShoulderSurfBridge.skipFirstPersonToOverShoulder();
 		if (!redirected) {
 			client.options.setCameraType(CameraType.THIRD_PERSON_BACK);

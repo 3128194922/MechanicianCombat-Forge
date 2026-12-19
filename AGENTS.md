@@ -23,6 +23,7 @@
 - Forge 注册统一使用 `DeferredRegister`；生命周期与游戏事件分开。
 - 不引入兼容加载层或动态版本；依赖版本保持锁定。
 - 保留作者署名与许可说明，不重新授权上游美术资源。
+- 不在成品 JAR 中提供 `net.fabricmc.loader.api.FabricLoader` 等会被其他跨加载器库探测的 Fabric 类；可选 mod 检测统一使用 Forge `ModList.get().isLoaded(...)`，避免触发 Lithium/NanoLiveConfig 的 Fabric 分支导致启动崩溃。
 
 ## 验证与维护
 

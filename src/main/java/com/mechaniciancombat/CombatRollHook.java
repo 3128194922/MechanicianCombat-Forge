@@ -41,8 +41,7 @@ public final class CombatRollHook {
 	}
 
 	public static boolean isInstalled() {
-		return net.fabricmc.loader.api.FabricLoader.getInstance()
-				.isModLoaded("combat_roll");
+		return net.minecraftforge.fml.ModList.get().isLoaded("combatroll");
 	}
 
 	public static void register() {
