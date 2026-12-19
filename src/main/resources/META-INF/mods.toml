@@ -1,0 +1,47 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="MIT (source metadata); original asset rights retained"
+
+[[mods]]
+modId="tkgun"
+version="${version}"
+displayName="MechanicianCombat"
+authors="codex (for slienceXUE)"
+description='''MechanicianCombat r1071 Forge 1.20.1 移植版（含 r1055/r1071 新增玩家动作与战斗反馈）。客户端、专服与玩法验收状态请见项目说明。'''
+
+[[dependencies.tkgun]]
+modId="forge"
+mandatory=true
+versionRange="[47.4.28,48)"
+ordering="NONE"
+side="BOTH"
+[[dependencies.tkgun]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1]"
+ordering="NONE"
+side="BOTH"
+[[dependencies.tkgun]]
+modId="geckolib"
+mandatory=true
+versionRange="[4.8.4,)"
+ordering="AFTER"
+side="BOTH"
+[[dependencies.tkgun]]
+modId="playeranimator"
+mandatory=true
+versionRange="[1.0,)"
+ordering="AFTER"
+side="CLIENT"
+[[dependencies.tkgun]]
+modId="curios"
+mandatory=true
+versionRange="[5.11.1+1.20.1,)"
+ordering="AFTER"
+side="BOTH"
+[[dependencies.tkgun]]
+modId="combatroll"
+mandatory=false
+versionRange="[1.3.3+1.20.1,)"
+ordering="AFTER"
+side="BOTH"

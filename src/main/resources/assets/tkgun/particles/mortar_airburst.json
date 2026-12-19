@@ -1,0 +1,10 @@
+{
+    "textures":  [
+                     "tkgun:mortar_airburst_0",
+                     "tkgun:mortar_airburst_1",
+                     "tkgun:mortar_airburst_2",
+                     "tkgun:mortar_airburst_3",
+                     "tkgun:mortar_airburst_4",
+                     "tkgun:mortar_airburst_5"
+                 ]
+}

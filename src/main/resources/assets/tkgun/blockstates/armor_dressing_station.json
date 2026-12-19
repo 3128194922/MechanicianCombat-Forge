@@ -1,0 +1,49 @@
+{
+  "variants": {
+    "facing=north,phase=0": {
+      "model": "tkgun:block/armor_dressing_station"
+    },
+    "facing=north,phase=1": {
+      "model": "tkgun:block/armor_dressing_station"
+    },
+    "facing=north,phase=2": {
+      "model": "tkgun:block/armor_dressing_station"
+    },
+    "facing=east,phase=0": {
+      "model": "tkgun:block/armor_dressing_station",
+      "y": 90
+    },
+    "facing=east,phase=1": {
+      "model": "tkgun:block/armor_dressing_station",
+      "y": 90
+    },
+    "facing=east,phase=2": {
+      "model": "tkgun:block/armor_dressing_station",
+      "y": 90
+    },
+    "facing=south,phase=0": {
+      "model": "tkgun:block/armor_dressing_station",
+      "y": 180
+    },
+    "facing=south,phase=1": {
+      "model": "tkgun:block/armor_dressing_station",
+      "y": 180
+    },
+    "facing=south,phase=2": {
+      "model": "tkgun:block/armor_dressing_station",
+      "y": 180
+    },
+    "facing=west,phase=0": {
+      "model": "tkgun:block/armor_dressing_station",
+      "y": 270
+    },
+    "facing=west,phase=1": {
+      "model": "tkgun:block/armor_dressing_station",
+      "y": 270
+    },
+    "facing=west,phase=2": {
+      "model": "tkgun:block/armor_dressing_station",
+      "y": 270
+    }
+  }
+}
