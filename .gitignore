@@ -1,10 +1,12 @@
 .gradle/
+.gradle-tmp/
 build/
 run/
 run-server/
 libs/
 tools/cache/
 *.log
+logs/
 
 # Local IDE and packaging artifacts
 .idea/
