@@ -1,5 +1,26 @@
 # 移植执行记录
 
+## 2026-12-20：0.8.6-r1614-pure 三把重炮不可用修复
+
+- 用户反馈：移植版 `tkgun:bowgun`、`tkgun:abyssal_ancient_cannon`、
+  `tkgun:veritas_et_justitia` 三把重炮均不可用。
+- 根因：两端 `options.txt` 留有旧魔改版的 `key_key.tkgun.reload:key.keyboard.f`，
+  同时把原版 `key_key.swapOffhand` 解绑为 `key.keyboard.unknown`；r1614 纯移植沿用
+  `key.swapOffhand` 做重炮副手激活/装填，因此 F 键点击与物理轮询都取不到键。
+- 修复：`TkGunClient.migrateLegacyOffhandKey` 在客户端首次 tick 检测该旧配置，把旧
+  `key.tkgun.reload` 的键位迁回 `options.keySwapOffhand` 并保存；正常环境不改动。
+- TestClient 验证（`-Dtkgun.demoCannons=1`，走真实 `KeyMapping.click` F 与右键使用链路）：
+  - 迁移验证：`legacy key.tkgun.reload key.keyboard.f migrated to key.swapOffhand`，
+    TestClient `options.txt` 更新为 `key_key.swapOffhand:key.keyboard.f`。
+  - 最终 0.8.6 JAR：`bowgun` / `abyssal_ancient_cannon` / `veritas_et_justitia`
+    三炮分别完成 F 激活（clientActive/serverActive/serverHolding 均 true）、真实装填、
+    瞄准 `CONSUME using=true`、各出膛 1 发（共 3 次 `spawn=true`）、数字键收回 3/3；
+    `hardErrors=0`。证据：`Docs\Evidence\20261220-122831-testclient-cannons-demo`。
+- 最终 JAR：`build/libs/MechanicianCombat-1.20.1-forge-0.8.6-r1614-pure.jar`，
+  SHA256 `45063D507D6A2BD2B349EC22ED10235808C3BB408CFA9D175164C12191CC693E`；
+  `gradlew build --offline` PASS，`runGameTestServer --offline` 64/64 通过；已部署开发端与
+  `TestClient`，两端哈希一致。
+
 ## 2026-12-20：0.8.5-r1614-pure TestClient 验收
 
 - 最终 JAR：`build/libs/MechanicianCombat-1.20.1-forge-0.8.5-r1614-pure.jar`，

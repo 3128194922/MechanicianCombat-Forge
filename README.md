@@ -98,8 +98,15 @@
 
 - `gradlew build --offline`（含静态资源、注册表与网络契约）通过。
 - `gradlew runGameTestServer --offline`：64/64 GameTest 通过。
-- `0.8.5-r1614-pure` 最终 JAR 已完成 `TestClient`（Forge 47.4.28 / Java 17）实机验收，
-  两端 SHA256 为 `29FFC5979D4C7E7EA7B1617FD3AACE69D8967210C47685790938FFE1B48A432E`：
+- `0.8.6-r1614-pure` 最终 JAR 已完成 `TestClient`（Forge 47.4.28 / Java 17）实机验收，
+  两端 SHA256 为 `45063D507D6A2BD2B349EC22ED10235808C3BB408CFA9D175164C12191CC693E`：
+  - 三把重炮（`bowgun` / `abyssal_ancient_cannon` / `veritas_et_justitia`）玩家输入链路 PASS：
+    放入副手后按 F 激活 3/3、真实装填、右键瞄准 `CONSUME using=true`、各出膛 1 发
+    （共 3 次 `spawn=true`）、数字键收回 3/3。修复了旧魔改版 `options.txt` 将原版
+    `key.swapOffhand` 解绑为 unknown 导致三炮全部不可用的问题；客户端首次 tick 会把旧
+    `key.tkgun.reload` 键位自动迁移回 `keySwapOffhand` 并保存。
+- `0.8.5-r1614-pure` 基线（功能代码与 0.8.6 相同）已完成完整主演示、装备站/腰射、
+  猎矛炮台与战旗 TestClient 验收：
   - 完整主演示 PASS：38 次动画切换、专注状态与 8 次专注射击记录、翻滚 2 次、滑铲 1 次、
     服务端 11 次真实出膛，日志无 tkgun Mixin/渲染异常。
   - 装备站/背包页/腰射演示 PASS：`EquipmentModificationScreen` 与统一装备树实际打开；
@@ -109,6 +116,8 @@
   - 启动日志确认 Forge 注册 11 个实体渲染器、1 个方块实体渲染器、23 个粒子工厂。
 - 0.8.5 客户端修复：ShoulderSurfing 5.x 事件钩子适配、Forge 渲染器/粒子前移注册、
   原生 `MenuScreens.register`、GeckoLib/MCLib Molang 兼容表达式、生产 SRG 瞄准鼠标注入。
+- 0.8.6 修复：旧版 `key.tkgun.reload` → 原版 `key.swapOffhand` 键位迁移，恢复三把重炮的
+  F 激活/装填链路；新增 `tkgun.demoCannons` 玩家输入链路验收驱动。
 - 仍未覆盖：真人手动键鼠操作手感、多人联机远端同步与延迟、专用服务器全玩法回归，
   以及全部技能/弹种/背包发射器/灵魂锚的逐项人工画面验收；构建、GameTest 与自动演示
   不等同于这些范围全部通过。

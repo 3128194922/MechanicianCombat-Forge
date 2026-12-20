@@ -83,6 +83,7 @@ public class TkGunClient implements ClientModInitializer {
 	/** F 键上一 tick 是否按着（自己做边沿检测）。 */
 	private static boolean reloadKeyDown = false;
 	private static int reloadKeyHoldTicks = 0;
+	private static boolean legacyOffhandKeyMigrationChecked = false;
 	/** 合并到疾跑键的闪避输入上一 tick 是否按着。 */
 	private static boolean rollKeyDown = false;
 	private static net.minecraft.server.packs.resources.ResourceManager lastResourceManager;
@@ -1390,6 +1391,7 @@ public class TkGunClient implements ClientModInitializer {
 	}
 
 	private static void tick(Minecraft client) {
+		migrateLegacyOffhandKey(client);
 		boolean ammoRingAlreadyHandled = ammoRingHandledThisTick;
 		ammoRingHandledThisTick = false;
 		boolean ammoRingPressed = AMMO_RING_KEY.consumeClick();
@@ -2108,6 +2110,61 @@ public class TkGunClient implements ClientModInitializer {
 			return isInputDown(client, key);
 		} catch (Throwable ignored) {
 			return false;
+		}
+	}
+
+	/**
+	 * 旧魔改版 0.6.x 用自定义的 {@code key.tkgun.reload}（默认 F）做装填，
+	 * 因此当时的 options.txt 往往把原版 {@code key.swapOffhand} 解绑为 unknown。
+	 * r1614 上游改用原版 {@code key.swapOffhand} 同时负责激活/装填重炮；首次进入
+	 * 客户端时若发现这种旧配置，把旧键位迁移回 {@code keySwapOffhand}，否则三把
+	 * 重炮会因为读不到 F 而完全无法激活和装填。
+	 */
+	private static void migrateLegacyOffhandKey(Minecraft client) {
+		if (legacyOffhandKeyMigrationChecked) {
+			return;
+		}
+		legacyOffhandKeyMigrationChecked = true;
+		if (client == null || client.options == null || client.gameDirectory == null) {
+			return;
+		}
+		if (!client.options.keySwapOffhand.getKey().equals(InputConstants.UNKNOWN)) {
+			return;
+		}
+		try {
+			java.nio.file.Path optionsPath = client.gameDirectory.toPath()
+					.resolve("options.txt");
+			if (!java.nio.file.Files.isRegularFile(optionsPath)) {
+				return;
+			}
+			boolean swapUnbound = false;
+			String legacyReloadKey = null;
+			for (String raw : java.nio.file.Files.readAllLines(optionsPath)) {
+				String line = raw.trim();
+				if (line.equals("key_key.swapOffhand:key.keyboard.unknown")) {
+					swapUnbound = true;
+				} else if (line.startsWith("key_key.tkgun.reload:")) {
+					legacyReloadKey = line.substring(
+							"key_key.tkgun.reload:".length()).trim();
+				}
+			}
+			if (!swapUnbound || legacyReloadKey == null || legacyReloadKey.isEmpty()
+					|| legacyReloadKey.endsWith(".unknown")) {
+				return;
+			}
+			InputConstants.Key migrated = InputConstants.getKey(legacyReloadKey);
+			if (migrated == null || migrated.equals(InputConstants.UNKNOWN)) {
+				return;
+			}
+			client.options.keySwapOffhand.setKey(migrated);
+			client.options.save();
+			TkGun.LOGGER.info(
+					"[mechaniciancombat] legacy key.tkgun.reload {} migrated to key.swapOffhand",
+					migrated);
+		} catch (Throwable error) {
+			TkGun.LOGGER.warn(
+					"[mechaniciancombat] legacy heavy-cannon key migration failed: {}",
+					error.toString());
 		}
 	}
 

@@ -56,6 +56,8 @@ public final class GunDebugHarness {
 	private static final boolean BANNER_DEMO = truthy(System.getProperty("tkgun.demoBanner"));
 	/** 灵魂锚的实机验收：装 C3/T1 部件 → 按住冲刺蓄力 → 松开投掷。 */
 	private static final boolean SOUL_ANCHOR_DEMO = truthy(System.getProperty("tkgun.demoSoulAnchor"));
+	/** 三把重炮的玩家输入链路验收：副手 → F 激活 → 装填 → 右键瞄准 → 开火 → 收回。 */
+	private static final boolean CANNON_INPUT_DEMO = truthy(System.getProperty("tkgun.demoCannons"));
 	/**
 	 * 演示用哪把枪：`bowgun`（默认）/ `abyssal_ancient_cannon` / `veritas_et_justitia`。
 	 *
@@ -145,6 +147,178 @@ public final class GunDebugHarness {
 	private static int tablesDemoTick;
 	private static int bannerDemoTick;
 	private static int soulDemoTick;
+	private static final String[] CANNON_DEMO_IDS = {
+			"bowgun", "abyssal_ancient_cannon", "veritas_et_justitia"};
+	private static int cannonDemoTick;
+	private static int cannonDemoIndex;
+	private static int cannonDemoPhase;
+	private static int cannonDemoNextTick = 1;
+
+	private static void tickCannonInputDemo(Minecraft client) {
+		if (client.player == null || client.level == null
+				|| client.getSingleplayerServer() == null || client.screen != null) {
+			return;
+		}
+		var server = client.getSingleplayerServer();
+		var serverPlayer = server.getPlayerList().getPlayer(client.player.getUUID());
+		if (serverPlayer == null) {
+			return;
+		}
+		cannonDemoTick++;
+		switch (cannonDemoPhase) {
+			case 0 -> {
+				if (cannonDemoTick >= cannonDemoNextTick) {
+					String name = client.player.getGameProfile().getName();
+					int index = cannonDemoIndex;
+					server.execute(() -> {
+						var source = server.createCommandSourceStack();
+						server.getCommands().performPrefixedCommand(source,
+								"item replace entity " + name + " weapon.offhand with minecraft:air");
+						server.getCommands().performPrefixedCommand(source,
+								"item replace entity " + name + " hotbar.0 with minecraft:air");
+						serverPlayer.containerMenu.broadcastChanges();
+						TkGun.LOGGER.info(
+								"[tkgun-cannon-demo] clear index={} serverActive={} holding={}",
+								index, TkGunServer.state(serverPlayer).heavyGunActive,
+								TkGun.holdingGun(serverPlayer));
+					});
+					cannonDemoPhase = 1;
+					cannonDemoNextTick = cannonDemoTick + 10;
+				}
+			}
+			case 1 -> {
+				if (cannonDemoTick >= cannonDemoNextTick) {
+					String gunId = CANNON_DEMO_IDS[cannonDemoIndex];
+					String name = client.player.getGameProfile().getName();
+					server.execute(() -> {
+						var source = server.createCommandSourceStack();
+						int result = server.getCommands().performPrefixedCommand(source,
+								"item replace entity " + name + " weapon.offhand with tkgun:" + gunId);
+						server.getCommands().performPrefixedCommand(source,
+								"item replace entity " + name + " hotbar.0 with minecraft:air");
+						fillDemoGunAmmo(serverPlayer);
+						serverPlayer.containerMenu.broadcastChanges();
+						TkGun.LOGGER.info(
+								"[tkgun-cannon-demo] prepared id={} result={} offhand={} serverActive={} holding={}",
+								gunId, result, serverPlayer.getOffhandItem().getItem(),
+								TkGunServer.state(serverPlayer).heavyGunActive,
+								TkGun.holdingGun(serverPlayer));
+					});
+					cannonDemoPhase = 2;
+					cannonDemoNextTick = cannonDemoTick + 15;
+				}
+			}
+			case 2 -> {
+				if (cannonDemoTick >= cannonDemoNextTick) {
+					String gunId = CANNON_DEMO_IDS[cannonDemoIndex];
+					TkGun.LOGGER.info(
+							"[tkgun-cannon-demo] keypress-F id={} clientOffhand={} clientActive={} isHeavyCannon={} key={} down={}",
+							gunId, client.player.getOffhandItem().getItem(),
+							TkGun.isHeavyGunActive(client.player),
+							TkGun.isHeavyCannon(client.player.getOffhandItem()),
+							client.options.keySwapOffhand.getKey(),
+							client.options.keySwapOffhand.isDown());
+					net.minecraft.client.KeyMapping.click(
+							client.options.keySwapOffhand.getKey());
+					cannonDemoPhase = 3;
+					cannonDemoNextTick = cannonDemoTick + 10;
+				}
+			}
+			case 3 -> {
+				if (cannonDemoTick >= cannonDemoNextTick) {
+					String gunId = CANNON_DEMO_IDS[cannonDemoIndex];
+					boolean clientActive = TkGun.isHeavyGunActive(client.player);
+					server.execute(() -> {
+						var st = TkGunServer.state(serverPlayer);
+						TkGun.LOGGER.info(
+								"[tkgun-cannon-demo] after-F id={} clientActive={} serverActive={} serverHolding={} serverUsing={}",
+								gunId, clientActive, st.heavyGunActive,
+								TkGun.holdingGun(serverPlayer), serverPlayer.isUsingItem());
+					});
+					if (clientActive) {
+						ClientNetwork.send(new GunReloadPayload());
+					}
+					cannonDemoPhase = 4;
+					cannonDemoNextTick = cannonDemoTick + 45;
+				}
+			}
+			case 4 -> {
+				if (cannonDemoTick >= cannonDemoNextTick) {
+					String gunId = CANNON_DEMO_IDS[cannonDemoIndex];
+					boolean clientActive = TkGun.isHeavyGunActive(client.player);
+					if (clientActive) {
+						client.options.keyUse.setDown(true);
+						var result = client.gameMode.useItem(client.player,
+								net.minecraft.world.InteractionHand.OFF_HAND);
+						TkGun.LOGGER.info(
+								"[tkgun-cannon-demo] aim id={} result={} using={} active={}",
+								gunId, result, client.player.isUsingItem(), clientActive);
+					} else {
+						TkGun.LOGGER.warn(
+								"[tkgun-cannon-demo] aim skipped id={} clientActive=false",
+								gunId);
+					}
+					cannonDemoPhase = 5;
+					cannonDemoNextTick = cannonDemoTick + 12;
+				}
+			}
+			case 5 -> {
+				if (cannonDemoTick >= cannonDemoNextTick) {
+					String gunId = CANNON_DEMO_IDS[cannonDemoIndex];
+					server.execute(() -> {
+						var st = TkGunServer.state(serverPlayer);
+						long before = st.shotSeq;
+						TkGun.LOGGER.info(
+								"[tkgun-cannon-demo] pre-fire id={} serverActive={} serverUsing={} mag={} reloadUntil={} now={}",
+								gunId, st.heavyGunActive, serverPlayer.isUsingItem(),
+								st.mag, st.reloadUntil,
+								serverPlayer.level().getGameTime());
+						TkGunServer.tryFire(serverPlayer, false);
+						TkGun.LOGGER.info(
+								"[tkgun-cannon-demo] fired id={} shotSeq {} -> {} state={}",
+								gunId, before, st.shotSeq, st.state);
+					});
+					cannonDemoPhase = 6;
+					cannonDemoNextTick = cannonDemoTick + 45;
+				}
+			}
+			case 6 -> {
+				if (cannonDemoTick >= cannonDemoNextTick) {
+					client.options.keyUse.setDown(false);
+					if (client.screen == null) {
+						client.gameMode.releaseUsingItem(client.player);
+					}
+					net.minecraft.client.KeyMapping.click(
+							client.options.keyHotbarSlots[0].getKey());
+					cannonDemoPhase = 7;
+					cannonDemoNextTick = cannonDemoTick + 12;
+				}
+			}
+			case 7 -> {
+				if (cannonDemoTick >= cannonDemoNextTick) {
+					String gunId = CANNON_DEMO_IDS[cannonDemoIndex];
+					boolean clientActive = TkGun.isHeavyGunActive(client.player);
+					server.execute(() -> {
+						var st = TkGunServer.state(serverPlayer);
+						TkGun.LOGGER.info(
+								"[tkgun-cannon-demo] after-stow id={} clientActive={} serverActive={} holding={}",
+								gunId, clientActive, st.heavyGunActive,
+								TkGun.holdingGun(serverPlayer));
+					});
+					cannonDemoIndex++;
+					if (cannonDemoIndex >= CANNON_DEMO_IDS.length) {
+						cannonDemoPhase = 99;
+						TkGun.LOGGER.info("[tkgun-cannon-demo] complete");
+					} else {
+						cannonDemoPhase = 0;
+						cannonDemoNextTick = cannonDemoTick + 5;
+					}
+				}
+			}
+			default -> {
+			}
+		}
+	}
 
 	/**
 	 * 灵魂锚的实机验收。
@@ -875,6 +1049,10 @@ public final class GunDebugHarness {
 		}
 		if (SOUL_ANCHOR_DEMO) {
 			tickSoulAnchorDemo(client);
+			return;
+		}
+		if (CANNON_INPUT_DEMO) {
+			tickCannonInputDemo(client);
 			return;
 		}
 		if (!started) {
