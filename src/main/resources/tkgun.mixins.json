@@ -60,6 +60,7 @@
     "MiddleMouseReloadMixin",
     "AmmoRingMouseInputMixin",
     "AmmoRingKeyboardInputMixin",
+    "BackpackActionKeyReservationMixin",
     "GunTooltipScreenMixin",
     "GunTooltipBackgroundMixin",
     "InventoryBackpackGuiMixin",

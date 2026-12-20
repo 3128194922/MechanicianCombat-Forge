@@ -97,6 +97,7 @@ public final class ThunderHammerFirstPersonRenderer
 				controller.transitionLength(blendTicks);
 				if (!keepSnapshot) {
 					controller.forceAnimationReset();
+					ThunderHammerFirstPersonState.animationTick(0.0D);
 				}
 			}
 			if (!keepSnapshot) {
@@ -152,7 +153,8 @@ public final class ThunderHammerFirstPersonRenderer
 			int packedLight, int packedOverlay, float red, float green, float blue, float alpha) {
 		ThunderHammerEffect.apply(bone,
 				net.minecraft.client.Minecraft.getInstance().player,
-				ThunderHammerFirstPersonState.animationName(), tickDelta);
+				ThunderHammerFirstPersonState.animationName(), tickDelta,
+				ThunderHammerFirstPersonState.animationTick());
 		super.renderRecursively(matrices, animatable, bone, renderType,
 				consumers, buffer, isReRender, tickDelta,
 				LightTexture.FULL_BRIGHT,

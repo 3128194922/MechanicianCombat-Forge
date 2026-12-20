@@ -109,22 +109,30 @@ public final class KineticSwordFirstPersonState {
 		}
 		if ((name.startsWith("GS_ATK_")
 				|| "GS_run_ATK".equals(name)) && gun != null) {
-			if (gun.kineticSwordAccelerationAttack) {
-				return 1.0D;
-			}
-			if (gun.state == TkGun.State.MELEE
-					&& !gun.meleeReturning
-					&& gun.kineticSwordSpecial == TkGun.KINETIC_SWORD_SPECIAL_EX
-					&& gun.kineticSwordExHit) {
-				return TkGun.KINETIC_SWORD_EX_HIT_ANIM_SPEED;
-			}
-			if (gun.state == TkGun.State.MELEE
-					&& gun.kineticSwordSpecial <= 0
-					&& gun.shotIndex >= 2 && gun.shotIndex <= 5) {
-				int baseTicks = TkGun.KINETIC_SWORD_ATTACK_TICKS[
-						gun.shotIndex - 1];
-				return baseTicks / (double) Math.max(1, gun.total);
-			}
+			return attackAnimationSpeed(gun);
+		}
+		return 1.0D;
+	}
+
+	public static double attackAnimationSpeed(GunClientState.Entry gun) {
+		if (gun == null) {
+			return 1.0D;
+		}
+		if (gun.kineticSwordAccelerationAttack) {
+			return 1.0D;
+		}
+		if (gun.state == TkGun.State.MELEE
+				&& !gun.meleeReturning
+				&& gun.kineticSwordSpecial == TkGun.KINETIC_SWORD_SPECIAL_EX
+				&& gun.kineticSwordExHit) {
+			return TkGun.KINETIC_SWORD_EX_HIT_ANIM_SPEED;
+		}
+		if (gun.state == TkGun.State.MELEE
+				&& gun.kineticSwordSpecial <= 0
+				&& gun.shotIndex >= 2 && gun.shotIndex <= 5) {
+			int baseTicks = TkGun.KINETIC_SWORD_ATTACK_TICKS[
+					gun.shotIndex - 1];
+			return baseTicks / (double) Math.max(1, gun.total);
 		}
 		return 1.0D;
 	}

@@ -61,6 +61,10 @@ public final class PlayerLocomotionPoseBridge implements IAnimation {
 		if (player == null) {
 			return;
 		}
+		if (!PlayerLocomotionRigClient.isLocomotionTarget(player)) {
+			clear(player.getUUID());
+			return;
+		}
 		Map<String, BowgunPlayerAnimatorPose.BonePose> smoothed =
 				PlayerLocomotionSmoother.smooth(
 						player, bones, tickDelta, landingOverlayActive);
@@ -88,6 +92,10 @@ public final class PlayerLocomotionPoseBridge implements IAnimation {
 
 	@Override
 	public boolean isActive() {
+		if (!PlayerLocomotionRigClient.isLocomotionTarget(player)) {
+			clear(player.getUUID());
+			return false;
+		}
 		boolean active = player.isAlive()
 				&& PlayerLocomotionRigClient.shouldEvaluate(player)
 				&& hasFreshPose(player.getUUID());
@@ -142,6 +150,11 @@ public final class PlayerLocomotionPoseBridge implements IAnimation {
 	public static void clear() {
 		POSES.clear();
 		PlayerLocomotionSmoother.clear();
+	}
+
+	public static void clear(UUID uuid) {
+		POSES.remove(uuid);
+		PlayerLocomotionSmoother.clearNormal(uuid);
 	}
 
 	private record PoseSnapshot(

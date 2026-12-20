@@ -543,3 +543,30 @@
   `MinecraftServer` 加载 `tkgun 0.6.5-r1421-porting` 并 `Done (2.421s)`，日志无 `invalid dist` 行。
   客户端雷锤关键帧粒子实机表现未复验。`[服务端启动已验证；客户端视觉未验证]`
 
+### 2026-12-20：重炮、X 键翻滚、非持枪动作与攻击特效修复（0.8.7）
+
+- 重炮键位：`TkGunClient.migrateLegacyOffhandKey` 不再要求 `options.txt` 仍保留旧
+  `key_key.tkgun.reload` 行；只要内存中 `keySwapOffhand` 为 `unknown`，有旧键位则迁移，
+  否则回退 `F` 并保存。三把重炮在 `TestClient` 中 F 激活、装填、瞄准、出膛与收回全部通过。
+- X 键冲突：整合包中 `key.monsterexpansion.roll` 与 `key.monsterexpansion.*` 翻滚动作
+  和 `key.mechaniciancombat.backpack_action` 同绑 X。新增
+  `BackpackActionKeyReservationMixin`，其他模组的 roll 类映射与本模组背包键同物理键时
+  压制其 `setDown(true)`，且改键界面不受影响；`CombatRollInputGuardMixin` 同步恢复撞键守卫。
+  另外取消非持枪全套盔甲加速时错误的客户端 `beginLocalRoll` 预测，避免闪现 ROLL。
+- 非持枪动作：`PlayerLocomotionRigClient` 新增统一 `isLocomotionTarget`，
+  `PlayerLocomotionAnimation`、`PlayerLocomotionRigClient`、`PlayerLocomotionPoseBridge`
+  仅在持本模组武器或灵魂锚技能激活时采集/播放自定义 locomotion，并在退出时按 UUID
+  清理 rig、姿态与平滑缓存；普通玩家保持原版模型动作。
+- 雷锤/动力剑特效：`ForgeClientBootstrap` 补齐 `KILL_SPARK`、`MORTAR_AIRBURST`、
+  `KINETIC_SWORD_EX3_DUST_PILLAR` 三个粒子工厂（总数 23→26）；两把武器第一/第三人称
+  改用实际 `animationTick`，短特效窗口加区间回看；雷锤 GH-EX stage3/4 顿帧速度按 `0.08`
+  采样，切换动作时重置动画 tick。截图覆盖雷锤四段/ GH-EX stage4 雷击，动力剑 ATK 连段、
+  `GS_ATK_2-5` 与 `GS_ATK_6_EX` 刀光/粒子/伤害反馈。
+- 验证状态：`gradlew build --offline` 通过；`runGameTestServer --offline` 64/64 通过；
+  `TestClient` 三组定向演示 PASS（JAR SHA256
+  `BFD3BF26EC26881BD72335375FD2F1110430EDB8D46E619A3CC901429475A664`）。证据：
+  `Docs\Evidence\20261220-135800-testclient-cannons-final`、
+  `Docs\Evidence\20261220-140200-testclient-weapon-fx`、
+  `Docs\Evidence\20261220-141200-testclient-noweapon-final`。真人手动操作手感、多人远端
+  同步与专服全玩法回归仍未覆盖。`[构建 + 64/64 GameTest + TestClient 定向实机已验证]`
+

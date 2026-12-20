@@ -21,6 +21,11 @@ public abstract class CombatRollInputGuardMixin {
 		if (!(player instanceof LocalPlayer)) {
 			return;
 		}
+		if (com.mechaniciancombat.client.TkGunClient
+				.isBackpackCombatRollConflict()) {
+			cir.setReturnValue(false);
+			return;
+		}
 		if (com.mechaniciancombat.item.MechanicianUndersuitItem
 				.isWearingFullSet(player) || TkGun.holdingGun(player)) {
 			// Mod dodge is merged onto the sprint key; suppress Combat Roll's

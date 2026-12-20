@@ -30,6 +30,13 @@ public final class PlayerLocomotionRigClient {
 	public static void renderIfActive(AbstractClientPlayer player,
 			float yaw, float tickDelta, PoseStack matrices,
 			MultiBufferSource consumers, int light) {
+		if (player == null) {
+			return;
+		}
+		if (!isLocomotionTarget(player)) {
+			clear(player.getUUID());
+			return;
+		}
 		if (!shouldEvaluate(player)) {
 			return;
 		}
@@ -45,23 +52,33 @@ public final class PlayerLocomotionRigClient {
 	}
 
 	public static boolean shouldEvaluate(AbstractClientPlayer player) {
-		return context != null && player != null && player.isAlive()
+		return context != null && isLocomotionTarget(player)
+				&& player.isAlive()
 				&& !player.isSpectator() && !player.isShiftKeyDown()
 				&& !player.isPassenger() && !player.isFallFlying()
 				&& !player.isInWater() && !player.isSwimming()
 				&& !player.isInLava() && !player.onClimbable()
 				&& !player.isAutoSpinAttack() && !player.isSleeping()
 				&& !player.getAbilities().flying
-				&& !player.hasEffect(MobEffects.LEVITATION)
-				&& !TkGun.holdingGun(player)
-				&& !SoulAnchorSkillClientState.active(player.getId());
+				&& !player.hasEffect(MobEffects.LEVITATION);
+	}
+
+	/** Only players actively using a mod weapon or soul-anchor skill may receive mod poses. */
+	public static boolean isLocomotionTarget(AbstractClientPlayer player) {
+		return player != null && (TkGun.holdingGun(player)
+				|| SoulAnchorSkillClientState.active(player.getId()));
 	}
 
 	public static boolean hasActivePose(
 			AbstractClientPlayer player) {
-		return player != null && !TkGun.holdingGun(player)
-				&& !SoulAnchorSkillClientState.active(player.getId())
+		return shouldEvaluate(player)
 				&& PlayerLocomotionPoseBridge.hasFreshPose(player.getId());
+	}
+
+	public static void clear(UUID uuid) {
+		RIGS.remove(uuid);
+		PlayerLocomotionPoseBridge.clear(uuid);
+		PlayerLocomotionSmoother.clearNormal(uuid);
 	}
 
 	public static void clear() {

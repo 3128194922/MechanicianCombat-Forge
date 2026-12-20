@@ -675,6 +675,9 @@ public final class BowgunRig implements GeoReplacedEntity {
 
 	/** 播动画的统一入口（顺便记下名字给日志）。 */
 	private PlayState play(AnimationState<BowgunRig> state, String name) {
+		if (!name.equals(currentAnimationName)) {
+			currentAnimationTick = 0.0D;
+		}
 		currentAnimationName = name;
 		// ⚠️ 这里必须是 setAndContinue，别写成 play(...)：2026-10-12 批量替换把这一行也替换掉了，
 		// 结果 play() 自己调自己 → 客户端一进服 StackOverflow 崩服（20:06~20:26 所有"进不去"都是它）。

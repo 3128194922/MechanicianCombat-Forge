@@ -2,6 +2,8 @@ package com.mechaniciancombat.client.rig;
 
 import com.mechaniciancombat.TkGun;
 import com.mechaniciancombat.client.GunClientState;
+import com.mechaniciancombat.client.MeleeImpactClientState;
+import com.mechaniciancombat.client.ThunderHammerParticleEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
@@ -30,6 +32,11 @@ public final class ThunderHammerEffect {
 
 	public static void apply(GeoBone bone, Entity entity, String animation,
 			float partialTick) {
+		apply(bone, entity, animation, partialTick, Double.NaN);
+	}
+
+	public static void apply(GeoBone bone, Entity entity, String animation,
+			float partialTick, double animationTick) {
 		if (!isEffectBone(bone.getName())) {
 			return;
 		}
@@ -43,8 +50,11 @@ public final class ThunderHammerEffect {
 			return;
 		}
 		BoneChannels channels = channels(animation, bone.getName());
-		double seconds = (GunClientState.effectElapsed(entity.getId())
-				+ partialTick) / 20.0D;
+		double speed = thunderAnimationSpeed(entity, animation);
+		double seconds = Double.isFinite(animationTick)
+				? (animationTick + partialTick * speed) / 20.0D
+				: (GunClientState.effectElapsed(entity.getId())
+						+ partialTick) * speed / 20.0D;
 		Vec3 rotation = sample(channels == null ? null
 				: channels.rotation(), seconds);
 		if (rotation != null) {
@@ -59,11 +69,24 @@ public final class ThunderHammerEffect {
 			bone.setPosY(position.y());
 			bone.setPosZ(position.z());
 		}
-		Vec3 scale = sample(channels == null ? null
-				: channels.scale(), seconds);
+		Vec3 scale = sampleScaleForInterval(
+				channels == null ? null : channels.scale(), seconds,
+				speed / 20.0D);
 		setScale(bone, scale == null
 				? ("rotate_effect".equals(bone.getName()) ? ONE : ZERO)
 				: scale);
+	}
+
+	private static double thunderAnimationSpeed(Entity entity,
+			String animation) {
+		if (entity instanceof Player player
+				&& player == Minecraft.getInstance().player
+				&& TkGun.isThunderHammerSlamAnimation(animation)
+				&& MeleeImpactClientState.thunderHammerHitstopActive()
+				&& ThunderHammerParticleEvents.isStage34ImpactReached(player)) {
+			return 0.08D;
+		}
+		return 1.0D;
 	}
 
 	private static BoneChannels channels(String animation, String bone) {
@@ -178,6 +201,35 @@ public final class ThunderHammerEffect {
 		var frame = frames.floorEntry(seconds);
 		return frame == null ? frames.firstEntry().getValue()
 				: frame.getValue();
+	}
+
+	private static Vec3 sampleScaleForInterval(TreeMap<Double, Vec3> frames,
+			double seconds, double stepSeconds) {
+		Vec3 current = sample(frames, seconds);
+		if (current != null && !isZero(current)) {
+			return current;
+		}
+		if (frames == null || frames.isEmpty() || stepSeconds <= 0.0D) {
+			return current;
+		}
+		double from = Math.max(0.0D, seconds - stepSeconds);
+		if (from >= seconds) {
+			return current;
+		}
+		Vec3 visible = null;
+		for (Vec3 value : frames.subMap(from, true, seconds, true).values()) {
+			if (!isZero(value)) {
+				visible = value;
+			}
+		}
+		return visible != null ? visible : current;
+	}
+
+	private static boolean isZero(Vec3 value) {
+		return value == null
+				|| (Math.abs(value.x()) <= 1.0E-4F
+				&& Math.abs(value.y()) <= 1.0E-4F
+				&& Math.abs(value.z()) <= 1.0E-4F);
 	}
 
 	private static void setScale(GeoBone bone, Vec3 scale) {

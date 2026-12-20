@@ -98,6 +98,25 @@
 
 - `gradlew build --offline`（含静态资源、注册表与网络契约）通过。
 - `gradlew runGameTestServer --offline`：64/64 GameTest 通过。
+- `0.8.7-r1614-pure` 最终 JAR 已完成 `TestClient`（Forge 47.4.28 / Java 17）三组定向验收，
+  两端 SHA256 为 `BFD3BF26EC26881BD72335375FD2F1110430EDB8D46E619A3CC901429475A664`：
+  - 三把重炮（`bowgun` / `abyssal_ancient_cannon` / `veritas_et_justitia`）PASS：
+    `options.txt` 的 `swapOffhand` 为 `unknown` 且旧 `key.tkgun.reload` 行已消失时，
+    客户端首次 tick 也会回退到 `F` 并保存；三炮 F 激活 3/3、真实装填、右键瞄准、
+    各出膛 1 发（`shotSeq 1→2 / 5→6 / 9→10`）、数字键收回 3/3。
+  - 雷锤/动力剑攻击特效 PASS：Forge 粒子工厂由 23 补齐到 26（新增 `KILL_SPARK`、
+    `MORTAR_AIRBURST`、`KINETIC_SWORD_EX3_DUST_PILLAR`）；以 GeckoLib `animationTick`
+    驱动第一/第三人称与特效时钟，并给 1–2 帧特效窗口加步长回看；雷锤 GH-EX stage3/4
+    顿帧速度对齐 `0.08`。实机覆盖雷锤 `ATK_1/2/3`、GH-EX stage4，动力剑 `ATK_1`、
+    `GS_ATK_2-5`、`GS_ATK_6_EX` 与 `ATK_1..4`，截图确认雷击/雷云/刀光/伤害反馈可见。
+  - 玩家动作与 X 键 PASS：空手走路/跳跃时 `holdingGun=false`、
+    `PlayerLocomotionRigClient.shouldEvaluate=false`、`hasActivePose=false`，截图保持原版
+    玩家姿势；Monsters Expansion 的 `key.monsterexpansion.roll` 与背包动作键同绑 X 时，
+    新增 `BackpackActionKeyReservationMixin` 将冲突翻滚映射按下状态压制，按下 X 后
+    `isDown=false` 且客户端状态保持无 `ROLL`。
+  - 证据：`Docs\Evidence\20261220-135800-testclient-cannons-final`、
+    `Docs\Evidence\20261220-140200-testclient-weapon-fx`、
+    `Docs\Evidence\20261220-141200-testclient-noweapon-final`。
 - `0.8.6-r1614-pure` 最终 JAR 已完成 `TestClient`（Forge 47.4.28 / Java 17）实机验收，
   两端 SHA256 为 `45063D507D6A2BD2B349EC22ED10235808C3BB408CFA9D175164C12191CC693E`：
   - 三把重炮（`bowgun` / `abyssal_ancient_cannon` / `veritas_et_justitia`）玩家输入链路 PASS：
@@ -121,6 +140,10 @@
 - 仍未覆盖：真人手动键鼠操作手感、多人联机远端同步与延迟、专用服务器全玩法回归，
   以及全部技能/弹种/背包发射器/灵魂锚的逐项人工画面验收；构建、GameTest 与自动演示
   不等同于这些范围全部通过。
+- 上游 1.21.1 Fabric 对照构建位于 `E:\MinecraftProject\UpstreamMechanicianCombat`，
+  产物为 `build\libs\MechanicianCombat-1.0.0-upstream-r1614.jar`（SHA256
+  `CBE038552035FF56B146B73AE6898A58AB2DA4F227BEDDD4C782623A00906688`）；该目录仅用于
+  对照构建，不修改上游仓库，也未把 1.21.1 JAR 放入 1.20.1 客户端。
 - 详细证据与避坑记录见根目录 `Docs/MechanicianCombatForge-r1614移植与验收.md`、`Docs/Pitfalls.md`。
 - 已同步上游 r1614；1.20.1 与 1.21.1 的物品/数据/网络差异仍按平台适配处理（风弹与沉重核心兼容项见上）。
 - 不提供 Fabric 构建，也不提供 1.21.1 → 1.20.1 的世界转换。

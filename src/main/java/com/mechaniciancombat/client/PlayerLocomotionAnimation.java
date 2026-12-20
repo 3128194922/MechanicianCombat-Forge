@@ -157,6 +157,11 @@ public final class PlayerLocomotionAnimation {
 	private static void apply(AbstractClientPlayer player) {
 		UUID uuid = player.getUUID();
 		State state = STATES.computeIfAbsent(uuid, ignored -> new State());
+		if (!com.mechaniciancombat.client.rig.PlayerLocomotionRigClient
+				.isLocomotionTarget(player)) {
+			disableImmediately(uuid, state);
+			return;
+		}
 		if (TkGun.holdingGun(player)
 				|| com.mechaniciancombat.client.SoulAnchorSkillClientState
 						.active(player.getId())) {

@@ -84,6 +84,7 @@ public class TkGunClient implements ClientModInitializer {
 	private static boolean reloadKeyDown = false;
 	private static int reloadKeyHoldTicks = 0;
 	private static boolean legacyOffhandKeyMigrationChecked = false;
+	private static boolean backpackRollConflictLogged = false;
 	/** 合并到疾跑键的闪避输入上一 tick 是否按着。 */
 	private static boolean rollKeyDown = false;
 	private static net.minecraft.server.packs.resources.ResourceManager lastResourceManager;
@@ -99,7 +100,97 @@ public class TkGunClient implements ClientModInitializer {
 	static boolean readRollKeyDown(Minecraft client) {
 		return client != null && client.screen == null
 				&& usesSprintDodge(client)
+				&& !isBackpackBoundToSprint(client)
 				&& keyDown(client, client.options.keySprint);
+	}
+
+	private static boolean samePhysicalInput(InputConstants.Key first,
+			InputConstants.Key second) {
+		return first != null && second != null
+				&& first.getValue() >= 0 && second.getValue() >= 0
+				&& first.getType() == second.getType()
+				&& first.getValue() == second.getValue();
+	}
+
+	private static boolean isBackpackBoundToSprint(Minecraft client) {
+		return client != null && client.options != null
+				&& client.options.keySprint != null
+				&& samePhysicalInput(BACKPACK_ACTION_KEY.getKey(),
+						client.options.keySprint.getKey());
+	}
+
+	private static boolean isRollLikeMappingName(String name) {
+		if (name == null) {
+			return false;
+		}
+		String lower = name.toLowerCase(java.util.Locale.ROOT);
+		return lower.contains("combatroll")
+				|| lower.contains("combat_roll")
+				|| lower.endsWith(".roll")
+				|| lower.endsWith("_roll")
+				|| lower.contains(".roll.")
+				|| lower.contains("_roll_");
+	}
+
+	/**
+	 * A roll key that shares the backpack action key must not fire when the
+	 * backpack key is used. This covers Combat Roll and any other mod (for
+	 * example Monsters Expansion) that polls its own roll KeyMapping directly.
+	 */
+	public static boolean shouldSuppressRollKeyMapping(KeyMapping mapping) {
+		if (mapping == null || mapping == BACKPACK_ACTION_KEY) {
+			return false;
+		}
+		Minecraft client = Minecraft.getInstance();
+		if (client == null || client.screen != null
+				|| !isRollLikeMappingName(mapping.getName())) {
+			return false;
+		}
+		if (samePhysicalInput(BACKPACK_ACTION_KEY.getKey(),
+				mapping.getKey())) {
+			if (!backpackRollConflictLogged) {
+				backpackRollConflictLogged = true;
+				TkGun.LOGGER.info(
+						"[mechaniciancombat] backpack action key {} suppresses conflicting roll mapping {}",
+						BACKPACK_ACTION_KEY.getKey().getDisplayName()
+								.getString(),
+						mapping.getName());
+			}
+			return true;
+		}
+		return false;
+	}
+
+	/** Combat Roll's own roll key collides with this mod's backpack action key. */
+	public static boolean isBackpackCombatRollConflict() {
+		return isBackpackCombatRollConflict(Minecraft.getInstance());
+	}
+
+	public static boolean isBackpackCombatRollConflict(Minecraft client) {
+		if (client == null || client.options == null
+				|| client.options.keyMappings == null) {
+			return false;
+		}
+		InputConstants.Key backpack = BACKPACK_ACTION_KEY.getKey();
+		if (backpack == null || backpack.getValue() < 0) {
+			return false;
+		}
+		for (KeyMapping mapping : client.options.keyMappings) {
+			if (mapping == null || mapping == BACKPACK_ACTION_KEY) {
+				continue;
+			}
+			String name = mapping.getName();
+			if (name == null) {
+				continue;
+			}
+			String lower = name.toLowerCase(java.util.Locale.ROOT);
+			if ((lower.contains("combatroll")
+					|| lower.contains("combat_roll"))
+					&& samePhysicalInput(backpack, mapping.getKey())) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -2017,11 +2108,18 @@ public class TkGunClient implements ClientModInitializer {
 					SprintDirectionCorrection.alignForRoll(
 							client, rollPayload.directionX(),
 							rollPayload.directionZ());
-					// 状态包要下一 tick 才到；先把本地 rig 锁到 ROLL，避免闪一帧 run。
-					GunClientState.beginLocalRoll(client.player.getId());
-					TkGun.LOGGER.info("[mechaniciancombat] 翻滚键按下 -> 通知服务端 方向=({}, {})（过热/退门时打断并清缓慢）",
-							rollPayload.directionX(),
-							rollPayload.directionZ());
+					if (holdingGunNow) {
+						// 状态包要下一 tick 才到；先把本地 rig 锁到 ROLL，避免闪一帧 run。
+						GunClientState.beginLocalRoll(client.player.getId());
+						TkGun.LOGGER.info("[mechaniciancombat] 翻滚键按下 -> 通知服务端 方向=({}, {})（过热/退门时打断并清缓慢）",
+								rollPayload.directionX(),
+								rollPayload.directionZ());
+					} else {
+						// 全套盔甲加速不进入 ROLL 状态；本地预测 ROLL 会闪出翻滚动作。
+						TkGun.LOGGER.info("[mechaniciancombat] 全套盔甲加速键按下 -> 仅通知加速，不进入翻滚动作 方向=({}, {})",
+								rollPayload.directionX(),
+								rollPayload.directionZ());
+					}
 				}
 			}
 		}
@@ -2124,43 +2222,64 @@ public class TkGunClient implements ClientModInitializer {
 		if (legacyOffhandKeyMigrationChecked) {
 			return;
 		}
-		legacyOffhandKeyMigrationChecked = true;
 		if (client == null || client.options == null || client.gameDirectory == null) {
 			return;
 		}
-		if (!client.options.keySwapOffhand.getKey().equals(InputConstants.UNKNOWN)) {
+		legacyOffhandKeyMigrationChecked = true;
+		if (!client.options.keySwapOffhand.getKey().equals(
+				InputConstants.UNKNOWN)) {
 			return;
 		}
 		try {
 			java.nio.file.Path optionsPath = client.gameDirectory.toPath()
 					.resolve("options.txt");
-			if (!java.nio.file.Files.isRegularFile(optionsPath)) {
-				return;
-			}
-			boolean swapUnbound = false;
 			String legacyReloadKey = null;
-			for (String raw : java.nio.file.Files.readAllLines(optionsPath)) {
-				String line = raw.trim();
-				if (line.equals("key_key.swapOffhand:key.keyboard.unknown")) {
-					swapUnbound = true;
-				} else if (line.startsWith("key_key.tkgun.reload:")) {
-					legacyReloadKey = line.substring(
-							"key_key.tkgun.reload:".length()).trim();
+			if (java.nio.file.Files.isRegularFile(optionsPath)) {
+				for (String raw : java.nio.file.Files.readAllLines(optionsPath)) {
+					String line = raw.trim();
+					if (line.startsWith("key_key.tkgun.reload:")
+							&& legacyReloadKey == null) {
+						String value = line.substring(
+								"key_key.tkgun.reload:".length()).trim();
+						int modifierSeparator = value.indexOf(':');
+						if (modifierSeparator >= 0) {
+							value = value.substring(0, modifierSeparator);
+						}
+						if (!value.isEmpty()
+								&& !value.endsWith(".unknown")) {
+							legacyReloadKey = value;
+						}
+					}
 				}
 			}
-			if (!swapUnbound || legacyReloadKey == null || legacyReloadKey.isEmpty()
-					|| legacyReloadKey.endsWith(".unknown")) {
-				return;
+			InputConstants.Key migrated = null;
+			String source = "default F fallback";
+			if (legacyReloadKey != null) {
+				try {
+					InputConstants.Key parsed =
+							InputConstants.getKey(legacyReloadKey);
+					if (parsed != null
+							&& !parsed.equals(InputConstants.UNKNOWN)
+							&& parsed.getValue() >= 0
+							&& (parsed.getType() == InputConstants.Type.KEYSYM
+									|| parsed.getType()
+											== InputConstants.Type.MOUSE)) {
+						migrated = parsed;
+						source = "legacy key.tkgun.reload";
+					}
+				} catch (Throwable ignored) {
+					// Fall through to the default below.
+				}
 			}
-			InputConstants.Key migrated = InputConstants.getKey(legacyReloadKey);
-			if (migrated == null || migrated.equals(InputConstants.UNKNOWN)) {
-				return;
+			if (migrated == null) {
+				migrated = InputConstants.Type.KEYSYM
+						.getOrCreate(GLFW.GLFW_KEY_F);
 			}
 			client.options.keySwapOffhand.setKey(migrated);
 			client.options.save();
 			TkGun.LOGGER.info(
-					"[mechaniciancombat] legacy key.tkgun.reload {} migrated to key.swapOffhand",
-					migrated);
+					"[mechaniciancombat] {} {} migrated to key.swapOffhand",
+					source, migrated);
 		} catch (Throwable error) {
 			TkGun.LOGGER.warn(
 					"[mechaniciancombat] legacy heavy-cannon key migration failed: {}",

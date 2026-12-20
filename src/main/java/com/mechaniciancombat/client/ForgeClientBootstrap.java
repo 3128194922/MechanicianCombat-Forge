@@ -77,6 +77,19 @@ public final class ForgeClientBootstrap {
 			event.registerSpriteSet(entry.getKey(), sprites -> factory.create(sprites));
 			registered++;
 		}
+		event.registerSpriteSet(
+				com.mechaniciancombat.TkGunParticles.KILL_SPARK,
+				EnergyParticle.KillSparkFactory::new);
+		registered++;
+		event.registerSpriteSet(
+				com.mechaniciancombat.TkGunParticles.MORTAR_AIRBURST,
+				EnergyParticle.MortarAirburstFactory::new);
+		registered++;
+		event.registerSpriteSet(
+				com.mechaniciancombat.TkGunParticles
+						.KINETIC_SWORD_EX3_DUST_PILLAR,
+				KineticSwordDustPillarParticle.Factory::new);
+		registered++;
 		com.mechaniciancombat.TkGun.LOGGER.info(
 				"[mechaniciancombat] Forge particle factories registered: {}", registered);
 	}

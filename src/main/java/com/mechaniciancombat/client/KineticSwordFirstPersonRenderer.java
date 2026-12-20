@@ -90,6 +90,7 @@ public final class KineticSwordFirstPersonRenderer
 				controller.transitionLength(blendTicks);
 				if (!keepSnapshot) {
 					controller.forceAnimationReset();
+					KineticSwordFirstPersonState.animationTick(0.0D);
 				}
 			}
 			if (!keepSnapshot) {
@@ -164,7 +165,8 @@ public final class KineticSwordFirstPersonRenderer
 		}
 		com.mechaniciancombat.client.rig.KineticSwordRotateEffect.apply(
 				bone, net.minecraft.client.Minecraft.getInstance().player,
-				KineticSwordFirstPersonState.animationName(), tickDelta);
+				KineticSwordFirstPersonState.animationName(), tickDelta,
+				KineticSwordFirstPersonState.animationTick());
 		super.renderRecursively(matrices, animatable, bone, renderType,
 				consumers, buffer, isReRender, tickDelta,
 				LightTexture.FULL_BRIGHT,

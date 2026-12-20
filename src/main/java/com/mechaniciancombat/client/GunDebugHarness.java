@@ -58,6 +58,10 @@ public final class GunDebugHarness {
 	private static final boolean SOUL_ANCHOR_DEMO = truthy(System.getProperty("tkgun.demoSoulAnchor"));
 	/** 三把重炮的玩家输入链路验收：副手 → F 激活 → 装填 → 右键瞄准 → 开火 → 收回。 */
 	private static final boolean CANNON_INPUT_DEMO = truthy(System.getProperty("tkgun.demoCannons"));
+	/** 雷锤/动力剑攻击连段与特效截图验收。 */
+	private static final boolean WEAPON_FX_DEMO = truthy(System.getProperty("tkgun.demoWeaponFx"));
+	/** 空手动作隔离与 X 键撞键翻滚抑制验收。 */
+	private static final boolean NO_WEAPON_DEMO = truthy(System.getProperty("tkgun.demoNoWeapon"));
 	/**
 	 * 演示用哪把枪：`bowgun`（默认）/ `abyssal_ancient_cannon` / `veritas_et_justitia`。
 	 *
@@ -153,6 +157,8 @@ public final class GunDebugHarness {
 	private static int cannonDemoIndex;
 	private static int cannonDemoPhase;
 	private static int cannonDemoNextTick = 1;
+	private static int weaponFxDemoTick;
+	private static int noWeaponDemoTick;
 
 	private static void tickCannonInputDemo(Minecraft client) {
 		if (client.player == null || client.level == null
@@ -317,6 +323,259 @@ public final class GunDebugHarness {
 			}
 			default -> {
 			}
+		}
+	}
+
+	private static void runFxServerCommand(Minecraft client,
+			String... commands) {
+		if (client.getSingleplayerServer() == null || client.player == null) {
+			return;
+		}
+		var server = client.getSingleplayerServer();
+		server.execute(() -> {
+			var source = server.createCommandSourceStack();
+			for (String command : commands) {
+				server.getCommands().performPrefixedCommand(source, command);
+			}
+		});
+	}
+
+	private static void spawnFxTargets(Minecraft client) {
+		if (client.player == null) {
+			return;
+		}
+		double x = client.player.getX();
+		double y = client.player.getY();
+		double z = client.player.getZ();
+		StringBuilder kills = new StringBuilder("kill @e[tag=tkgun_fx_target]");
+		runFxServerCommand(client, kills.toString());
+		String[] spawns = new String[4];
+		double[] offsets = {-0.9D, -0.3D, 0.3D, 0.9D};
+		for (int i = 0; i < offsets.length; i++) {
+			spawns[i] = String.format(java.util.Locale.ROOT,
+					"summon minecraft:zombie %.2f %.2f %.2f "
+							+ "{NoAI:1b,NoGravity:1b,PersistenceRequired:1b,"
+							+ "Silent:1b,Tags:[\"tkgun_fx_target\"]}",
+					x + offsets[i], y + 0.1D, z + 1.9D);
+		}
+		runFxServerCommand(client, spawns);
+	}
+
+	private static String fxState(Minecraft client) {
+		var entry = GunClientState.get(client.player.getId());
+		if (entry == null) {
+			return "none";
+		}
+		return String.format(java.util.Locale.ROOT,
+				"state=%s shotIndex=%d special=%d stage=%d shotSeq=%d",
+				entry.state, entry.shotIndex, entry.kineticSwordSpecial,
+				entry.thunderHammerExStage, entry.shotSeq);
+	}
+
+	private static void tickWeaponFxDemo(Minecraft client) {
+		if (client.player == null || client.level == null
+				|| client.screen != null) {
+			return;
+		}
+		weaponFxDemoTick++;
+		int tick = weaponFxDemoTick;
+		String name = client.player.getGameProfile().getName();
+		if (tick == 1) {
+			client.options.setCameraType(CameraType.THIRD_PERSON_BACK);
+			client.player.setYRot(0.0F);
+			client.player.setXRot(-8.0F);
+			client.player.setYHeadRot(0.0F);
+			client.player.getInventory().selected = 0;
+			if (client.getConnection() != null) {
+				client.getConnection().send(
+						new net.minecraft.network.protocol.game
+								.ServerboundSetCarriedItemPacket(0));
+			}
+			runFxServerCommand(client,
+					"gamerule doMobSpawning false",
+					"time set 6000",
+					"weather clear",
+					"effect give " + name + " minecraft:resistance infinite 4 true",
+					"item replace entity " + name
+							+ " weapon.offhand with minecraft:air",
+					"item replace entity " + name
+							+ " hotbar.0 with tkgun:thunder_hammer",
+					"item replace entity " + name
+							+ " hotbar.1 with tkgun:kinetic_sword");
+		}
+		if (tick == 4) {
+			spawnFxTargets(client);
+			TkGun.LOGGER.info(
+					"[tkgun-weapon-fx-demo] start holding={} main={} offhand={}",
+					TkGun.holdingGun(client.player),
+					client.player.getMainHandItem().getItem(),
+					client.player.getOffhandItem().getItem());
+		}
+		// Thunder Hammer: four-hit combo, then full-charge GH-EX swing.
+		boolean hammerAttack = (tick >= 20 && tick < 22)
+				|| (tick >= 28 && tick < 30)
+				|| (tick >= 36 && tick < 38)
+				|| (tick >= 44 && tick < 46)
+				|| (tick >= 52 && tick < 54);
+		if (tick == 1 || tick == 88 || tick == 180) {
+			runFxServerCommand(client,
+					"kill @e[tag=tkgun_fx_target]");
+		}
+		if (tick == 92 || tick == 182) {
+			spawnFxTargets(client);
+		}
+		// Kinetic Sword: ATK1 -> right-click ATK2-5 branch, then 1-6 combo.
+		if (tick == 180) {
+			client.player.getInventory().selected = 1;
+			if (client.getConnection() != null) {
+				client.getConnection().send(
+						new net.minecraft.network.protocol.game
+								.ServerboundSetCarriedItemPacket(1));
+			}
+		}
+		boolean swordAttack = (tick >= 190 && tick < 192)
+				|| (tick >= 250 && tick < 252)
+				|| (tick >= 258 && tick < 260)
+				|| (tick >= 266 && tick < 268)
+				|| (tick >= 274 && tick < 276)
+				|| (tick >= 282 && tick < 284)
+				|| (tick >= 290 && tick < 292);
+		client.options.keyAttack.setDown(hammerAttack || swordAttack);
+		client.options.keyUse.setDown(
+				(tick >= 100 && tick < 144)
+						|| (tick >= 199 && tick < 226));
+		if (tick == 184 || tick == 248) {
+			spawnFxTargets(client);
+		}
+		if (tick == 24 || tick == 30 || tick == 32 || tick == 38 || tick == 40
+				|| tick == 47 || tick == 49 || tick == 56 || tick == 58
+				|| tick == 60 || tick == 110 || tick == 122 || tick == 134
+				|| tick == 142 || tick == 145 || tick == 147 || tick == 149
+				|| tick == 151 || tick == 153 || tick == 155 || tick == 192
+				|| tick == 203 || tick == 207 || tick == 211 || tick == 215
+				|| tick == 219 || tick == 223 || tick == 227 || tick == 252
+				|| tick == 260 || tick == 268 || tick == 276 || tick == 284
+				|| tick == 292 || tick == 296 || tick == 300 || tick == 304) {
+			shot(client, String.format(
+					java.util.Locale.ROOT, "tkgun_fx_%03d.png", tick));
+		}
+		if (tick == 24 || tick == 30 || tick == 38 || tick == 48
+				|| tick == 56 || tick == 100 || tick == 140 || tick == 146
+				|| tick == 152 || tick == 192 || tick == 200 || tick == 208
+				|| tick == 216 || tick == 252 || tick == 268 || tick == 292) {
+			TkGun.LOGGER.info(
+					"[tkgun-weapon-fx-demo] tick={} main={} {}",
+					tick, client.player.getMainHandItem().getItem(), fxState(client));
+		}
+		if (tick == 310) {
+			releaseKeys(client);
+			TkGun.LOGGER.info(
+					"[tkgun-weapon-fx-demo] complete final={}", fxState(client));
+		}
+	}
+
+	private static net.minecraft.client.KeyMapping findRollConflictMapping(
+			Minecraft client) {
+		if (client.options == null || client.options.keyMappings == null) {
+			return null;
+		}
+		for (net.minecraft.client.KeyMapping mapping : client.options.keyMappings) {
+			if (mapping == null || mapping == TkGunClient.BACKPACK_ACTION_KEY) {
+				continue;
+			}
+			String name = mapping.getName();
+			if (name != null && name.toLowerCase(java.util.Locale.ROOT)
+					.contains("monsterexpansion")
+					&& name.toLowerCase(java.util.Locale.ROOT).contains("roll")) {
+				return mapping;
+			}
+		}
+		return null;
+	}
+
+	private static void tickNoWeaponDemo(Minecraft client) {
+		if (client.player == null || client.level == null
+				|| client.screen != null) {
+			return;
+		}
+		noWeaponDemoTick++;
+		int tick = noWeaponDemoTick;
+		if (tick == 1) {
+			client.options.setCameraType(CameraType.THIRD_PERSON_BACK);
+			client.player.getInventory().selected = 0;
+			runFxServerCommand(client,
+					"time set 6000",
+					"weather clear",
+					"clear " + client.player.getGameProfile().getName());
+			TkGun.LOGGER.info(
+					"[tkgun-no-weapon-demo] start holding={} evaluate={} freshPose={}",
+					TkGun.holdingGun(client.player),
+					com.mechaniciancombat.client.rig.PlayerLocomotionRigClient
+							.shouldEvaluate(client.player),
+					com.mechaniciancombat.client.rig.PlayerLocomotionRigClient
+							.hasActivePose(client.player));
+		}
+		if (tick == 8) {
+			client.player.getInventory().selected = 0;
+			if (client.getConnection() != null) {
+				client.getConnection().send(
+						new net.minecraft.network.protocol.game
+								.ServerboundSetCarriedItemPacket(0));
+			}
+		}
+		client.options.keyUp.setDown(tick >= 10 && tick < 50);
+		client.options.keySprint.setDown(tick >= 22 && tick < 50);
+		if (tick == 32) {
+			shot(client, "tkgun_noweapon_walk.png");
+			TkGun.LOGGER.info(
+					"[tkgun-no-weapon-demo] walk holding={} evaluate={} freshPose={}",
+					TkGun.holdingGun(client.player),
+					com.mechaniciancombat.client.rig.PlayerLocomotionRigClient
+							.shouldEvaluate(client.player),
+					com.mechaniciancombat.client.rig.PlayerLocomotionRigClient
+							.hasActivePose(client.player));
+		}
+		client.options.keyJump.setDown(tick >= 55 && tick < 60);
+		if (tick == 61) {
+			shot(client, "tkgun_noweapon_jump.png");
+			TkGun.LOGGER.info(
+					"[tkgun-no-weapon-demo] jump onGround={} evaluate={} freshPose={}",
+					client.player.onGround(),
+					com.mechaniciancombat.client.rig.PlayerLocomotionRigClient
+							.shouldEvaluate(client.player),
+					com.mechaniciancombat.client.rig.PlayerLocomotionRigClient
+							.hasActivePose(client.player));
+		}
+		if (tick == 80) {
+			net.minecraft.client.KeyMapping conflict =
+					findRollConflictMapping(client);
+			boolean suppressed = conflict != null
+					&& TkGunClient.shouldSuppressRollKeyMapping(conflict);
+			if (conflict != null) {
+				conflict.setDown(true);
+			}
+			TkGun.LOGGER.info(
+					"[tkgun-no-weapon-demo] X mapping={} suppressed={} isDown={} {}",
+					conflict == null ? "none" : conflict.getName(),
+					suppressed, conflict != null && conflict.isDown(),
+					fxState(client));
+		}
+		if (tick == 86) {
+			net.minecraft.client.KeyMapping conflict =
+					findRollConflictMapping(client);
+			TkGun.LOGGER.info(
+					"[tkgun-no-weapon-demo] after-X isDown={} {}",
+					conflict != null && conflict.isDown(), fxState(client));
+			if (conflict != null) {
+				conflict.setDown(false);
+			}
+			shot(client, "tkgun_noweapon_after_x.png");
+		}
+		if (tick == 95) {
+			releaseKeys(client);
+			TkGun.LOGGER.info(
+					"[tkgun-no-weapon-demo] complete holding={} {}",
+					TkGun.holdingGun(client.player), fxState(client));
 		}
 	}
 
@@ -1019,7 +1278,9 @@ public final class GunDebugHarness {
 	private static String shotName = "";
 
 	public static void tick(Minecraft client) {
-		if (!ENABLED && !LOYALTY_DEMO && !WIND_DEMO && !remoteEnabled) {
+		if (!ENABLED && !LOYALTY_DEMO && !WIND_DEMO && !remoteEnabled
+				&& !WEAPON_FX_DEMO && !NO_WEAPON_DEMO
+				&& !CANNON_INPUT_DEMO) {
 			return;
 		}
 		if (client.player == null || client.level == null) {
@@ -1033,6 +1294,14 @@ public final class GunDebugHarness {
 		}
 		if (WIND_DEMO) {
 			tickWindDemo(client);
+			return;
+		}
+		if (WEAPON_FX_DEMO) {
+			tickWeaponFxDemo(client);
+			return;
+		}
+		if (NO_WEAPON_DEMO) {
+			tickNoWeaponDemo(client);
 			return;
 		}
 		if (HUNTER_DEMO) {

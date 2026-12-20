@@ -207,9 +207,11 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 		}
 		Entity renderedEntity = getCurrentEntity();
 		KineticSwordRotateEffect.apply(bone, renderedEntity,
-				animatable.currentAnimation(), partialTick);
+				animatable.currentAnimation(), partialTick,
+				animatable.currentAnimationTick());
 		ThunderHammerEffect.apply(bone, renderedEntity,
-				animatable.currentAnimation(), partialTick);
+				animatable.currentAnimation(), partialTick,
+				animatable.currentAnimationTick());
 		if (KineticSwordEnergyEffect.isEnergyBone(name)) {
 			KineticSwordEnergyEffect.applyVisibility(bone, renderedEntity,
 					animatable.currentAnimation(), partialTick);
