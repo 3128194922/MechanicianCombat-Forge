@@ -153,7 +153,7 @@
 - 仍未覆盖：真人手动键鼠操作手感、多人联机远端同步与延迟、专用服务器全玩法回归，
   以及全部技能/弹种/背包发射器/灵魂锚的逐项人工画面验收；构建、GameTest 与自动演示
   不等同于这些范围全部通过。
-- 上游 1.21.1 Fabric 对照构建位于 `E:\MinecraftProject\UpstreamMechanicianCombat`，
+- 上游 1.21.1 Fabric 对照构建位于 `E:\MinecraftProject\MyMods\UpstreamMechanicianCombat`，
   产物为 `build\libs\MechanicianCombat-1.0.0-upstream-r1614.jar`（SHA256
   `CBE038552035FF56B146B73AE6898A58AB2DA4F227BEDDD4C782623A00906688`）；该目录仅用于
   对照构建，不修改上游仓库，也未把 1.21.1 JAR 放入 1.20.1 客户端。
