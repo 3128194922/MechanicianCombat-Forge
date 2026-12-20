@@ -216,7 +216,7 @@ public final class SlashHitForegroundRenderer {
 
 	private static void maskVertex(VertexConsumer buffer, Matrix4f matrix,
 			float x, float y, float z) {
-		buffer.vertex(matrix, x, y, z).color(255, 255, 255, 255);
+		buffer.vertex(matrix, x, y, z).color(255, 255, 255, 255).endVertex();
 	}
 
 	private static void drawBillboard(Matrix4f matrix, VertexConsumer buffer,
@@ -246,6 +246,7 @@ public final class SlashHitForegroundRenderer {
 						(float) point.z)
 				.color(255, 255, 255, 255)
 				.uv(u, v)
-				.uv2(LightTexture.FULL_BRIGHT);
+				.uv2(LightTexture.FULL_BRIGHT)
+				.endVertex();
 	}
 }

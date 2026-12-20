@@ -656,7 +656,8 @@ public final class MechanicianArmorGeometry {
 						.uv2(fullBright
 								? LightTexture.FULL_BRIGHT
 								: light)
-						.normal(entry.normal(), normal[0], normal[1], normal[2]);
+						.normal(entry.normal(), normal[0], normal[1], normal[2])
+						.endVertex();
 			}
 		}
 	}

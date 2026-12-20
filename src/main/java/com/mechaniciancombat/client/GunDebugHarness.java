@@ -9,6 +9,7 @@ import com.mechaniciancombat.screen.BackpackModificationTableScreenHandler;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.ConfirmScreen;
+import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
@@ -62,6 +63,8 @@ public final class GunDebugHarness {
 	private static final boolean WEAPON_FX_DEMO = truthy(System.getProperty("tkgun.demoWeaponFx"));
 	/** 空手动作隔离与 X 键撞键翻滚抑制验收。 */
 	private static final boolean NO_WEAPON_DEMO = truthy(System.getProperty("tkgun.demoNoWeapon"));
+	/** 机械师整套盔甲的世界第三人称/第一人称渲染验收。 */
+	private static final boolean ARMOR_DEMO = truthy(System.getProperty("tkgun.demoArmor"));
 	/**
 	 * 演示用哪把枪：`bowgun`（默认）/ `abyssal_ancient_cannon` / `veritas_et_justitia`。
 	 *
@@ -159,6 +162,7 @@ public final class GunDebugHarness {
 	private static int cannonDemoNextTick = 1;
 	private static int weaponFxDemoTick;
 	private static int noWeaponDemoTick;
+	private static int armorDemoTick;
 
 	private static void tickCannonInputDemo(Minecraft client) {
 		if (client.player == null || client.level == null
@@ -913,6 +917,102 @@ public final class GunDebugHarness {
 		}
 	}
 
+	private static void tickArmorDemo(Minecraft client) {
+		armorDemoTick++;
+		if (armorDemoTick == 1 && client.getSingleplayerServer() != null) {
+			var server = client.getSingleplayerServer();
+			var playerId = client.player.getUUID();
+			server.execute(() -> {
+				var player = server.getPlayerList().getPlayer(playerId);
+				if (player == null) {
+					return;
+				}
+				server.overworld().setDayTime(6000L);
+				if (player.isPassenger()) {
+					player.stopRiding();
+				}
+				player.teleportTo(player.serverLevel(),
+						player.getX() + 8.0D, player.getY(),
+						player.getZ() + 8.0D,
+						player.getYRot(), player.getXRot());
+				player.setDeltaMovement(0.0D, 0.0D, 0.0D);
+				player.getInventory().clearContent();
+				top.theillusivec4.curios.api.CuriosApi
+						.getCuriosInventory(player).resolve()
+						.ifPresent(curios -> curios.getCurios().values()
+								.forEach(handler -> {
+									var stacks = handler.getStacks();
+									for (int i = 0; i < stacks.getSlots(); i++) {
+										stacks.setStackInSlot(i,
+												net.minecraft.world.item.ItemStack.EMPTY);
+									}
+								}));
+				var head = new net.minecraft.world.item.ItemStack(
+						TkGunServer.MECHANICIAN_UNDERSUIT);
+				var chest = new net.minecraft.world.item.ItemStack(
+						TkGunServer.MECHANICIAN_CHESTPLATE);
+				var legs = new net.minecraft.world.item.ItemStack(
+						TkGunServer.MECHANICIAN_LEGGINGS);
+				var feet = new net.minecraft.world.item.ItemStack(
+						TkGunServer.MECHANICIAN_BOOTS);
+				com.mechaniciancombat.ArmorEquipmentTransaction.begin(player);
+				try {
+					player.setItemSlot(
+							net.minecraft.world.entity.EquipmentSlot.HEAD, head);
+					player.setItemSlot(
+							net.minecraft.world.entity.EquipmentSlot.CHEST, chest);
+					player.setItemSlot(
+							net.minecraft.world.entity.EquipmentSlot.LEGS, legs);
+					player.setItemSlot(
+							net.minecraft.world.entity.EquipmentSlot.FEET, feet);
+				} finally {
+					com.mechaniciancombat.ArmorEquipmentTransaction.end(player);
+				}
+				TkGun.LOGGER.info(
+						"[tkgun-armor-demo] equipped fullSet={} slots={}/{}/{}/{}",
+						com.mechaniciancombat.item.MechanicianUndersuitItem
+								.isWearingFullSet(player),
+						player.getItemBySlot(
+								net.minecraft.world.entity.EquipmentSlot.HEAD)
+								.getItem(),
+						player.getItemBySlot(
+								net.minecraft.world.entity.EquipmentSlot.CHEST)
+								.getItem(),
+						player.getItemBySlot(
+								net.minecraft.world.entity.EquipmentSlot.LEGS)
+								.getItem(),
+						player.getItemBySlot(
+								net.minecraft.world.entity.EquipmentSlot.FEET)
+								.getItem());
+			});
+		}
+		if (armorDemoTick == 20) {
+			client.options.setCameraType(CameraType.THIRD_PERSON_BACK);
+		}
+		if (armorDemoTick == 45) {
+			TkGun.LOGGER.info(
+					"[tkgun-armor-demo] back camera={} fullSet={} armor={}",
+					client.options.getCameraType(),
+					com.mechaniciancombat.item.MechanicianUndersuitItem
+							.isWearingFullSet(client.player),
+					client.player.getArmorValue());
+			shot(client, "tkgun_armor_world_back.png");
+		}
+		if (armorDemoTick == 55) {
+			client.options.setCameraType(CameraType.THIRD_PERSON_FRONT);
+		}
+		if (armorDemoTick == 80) {
+			shot(client, "tkgun_armor_world_front.png");
+		}
+		if (armorDemoTick == 90) {
+			client.options.setCameraType(CameraType.FIRST_PERSON);
+		}
+		if (armorDemoTick == 105) {
+			shot(client, "tkgun_armor_world_firstperson.png");
+			TkGun.LOGGER.info("[tkgun-armor-demo] complete");
+		}
+	}
+
 	private static void useBlock(Minecraft client, net.minecraft.core.BlockPos pos) {
 		if (client.gameMode == null) {
 			return;
@@ -1280,12 +1380,21 @@ public final class GunDebugHarness {
 	public static void tick(Minecraft client) {
 		if (!ENABLED && !LOYALTY_DEMO && !WIND_DEMO && !remoteEnabled
 				&& !WEAPON_FX_DEMO && !NO_WEAPON_DEMO
-				&& !CANNON_INPUT_DEMO) {
+				&& !CANNON_INPUT_DEMO && !ARMOR_DEMO) {
 			return;
 		}
 		if (client.player == null || client.level == null) {
 			autoConfirm(client);
 			autoLogin(client);
+			return;
+		}
+		client.options.pauseOnLostFocus = false;
+		if (client.screen instanceof PauseScreen) {
+			client.setScreen(null);
+			return;
+		}
+		if (ARMOR_DEMO) {
+			tickArmorDemo(client);
 			return;
 		}
 		if (LOYALTY_DEMO) {

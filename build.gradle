@@ -258,6 +258,12 @@ tasks.register('verifyBackpackAttachment', JavaExec) {
     mainClass = 'com.mechaniciancombat.client.BackpackAttachmentContract'
 }
 
+tasks.register('verifyVertexConsumerEnd', JavaExec) {
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.mechaniciancombat.client.VertexConsumerEndContract'
+}
+
 // Separate, reobfuscated test mod for production-mapped server acceptance runs.
 // Test classes stay out of the distributable mod JAR.
 tasks.register('gameTestModJar', Jar) {
@@ -294,6 +300,7 @@ tasks.named('check') {
     dependsOn tasks.named('verifyRegistryAssets')
     dependsOn tasks.named('verifyPacketRoundTrip')
     dependsOn tasks.named('verifyDedicatedServerClasspath')
+    dependsOn tasks.named('verifyVertexConsumerEnd')
 }
 
 // Reobfuscation retains archive entries. Normalize their timestamps and ordering

@@ -117,6 +117,7 @@ public final class ProjectileImpactFxRenderer {
 						(float) point.z)
 				.color(255, 255, 255, alpha)
 				.uv(u, v)
-				.uv2(LightTexture.FULL_BRIGHT);
+				.uv2(LightTexture.FULL_BRIGHT)
+				.endVertex();
 	}
 }

@@ -119,7 +119,8 @@ public final class BackpackLockOnParticleRenderer {
 						(float) point.z)
 				.color(255, 255, 255, 255)
 				.uv(u, v)
-				.uv2(LightTexture.FULL_BRIGHT);
+				.uv2(LightTexture.FULL_BRIGHT)
+				.endVertex();
 	}
 
 	public static void clear() {

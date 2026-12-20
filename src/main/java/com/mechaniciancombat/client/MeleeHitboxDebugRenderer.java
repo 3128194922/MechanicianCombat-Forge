@@ -585,6 +585,7 @@ public final class MeleeHitboxDebugRenderer {
 		buffer.vertex(matrix, (float) point.x, (float) point.y,
 						(float) point.z)
 				.color(red, green, blue, alpha)
-				.normal(normalX, normalY, normalZ);
+				.normal(normalX, normalY, normalZ)
+				.endVertex();
 	}
 }

@@ -296,7 +296,8 @@ public final class GunModel {
 				float[] v = vs.get(order[i]);
 				vc.vertex(m, v[0], v[1], v[2]).color(255, 255, 255, 255)
 						.uv(uvs[i][0], uvs[i][1]).overlayCoords(net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY)
-						.uv2(light).normal(entry.normal(), n[0], n[1], n[2]);
+						.uv2(light).normal(entry.normal(), n[0], n[1], n[2])
+						.endVertex();
 			}
 		}
 	}

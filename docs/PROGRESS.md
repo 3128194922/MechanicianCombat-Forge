@@ -608,3 +608,27 @@
   `[构建 + 73/73 GameTest + TestClient 主演示/装备站与腰射实机已验证；真人手感、多人同步、
   全部职业技能/弹种逐项目视仍属未验证边界]`
 
+### 2026-12-20：修复穿戴机械师盔甲后身体消失（0.8.9）
+
+- 根因：Forge 1.20.1 的 `VertexConsumer` 必须显式 `endVertex()` 才提交顶点；上游
+  1.21.1 的 `MechanicianArmorGeometry.drawCube` 链路以 `.normal(...)` 结尾，移植后未补
+  `endVertex()`。`PlayerEntityRendererRigMixin` 在穿底衣时正确隐藏原版身体，但盔甲几何
+  因此只留下 0 帧顶点，画面只剩头部。
+- 修复：在 `MechanicianArmorGeometry` 以及同型审计出的 `GunModel`、`MeleeHitboxDebugRenderer`、
+  `MortarTrajectoryRenderer`、`BowgunCloseCombatEffectLayer`、`BackpackLockOnParticleRenderer`、
+  `CycloneRenderer`、`KineticSwordSparkForegroundRenderer`、`ProjectileImpactFxRenderer`、
+  `RoundAttackRenderer`、`SkillSparkForegroundRenderer`、`SlashHitForegroundRenderer`
+  共 13 条 vertex 链补齐 `endVertex()`；新增 `VertexConsumerEndContract` 与
+  `verifyVertexConsumerEnd` Gradle 契约检查。
+- 验收增强：`GunDebugHarness` 新增 `-Dtkgun.demoArmor=1`，自动清空物品栏/Curios、
+  经 `ArmorEquipmentTransaction` 装备整套盔甲并拍摄正面/背面/第一人称；隐藏窗口演示时
+  内存关闭 `pauseOnLostFocus`，避免单机自动暂停截断演示。
+- 验证状态：`gradlew build --offline` PASS（36 tasks，含 `verifyVertexConsumerEnd`）；
+  `runGameTestServer --offline` 73/73 PASS；最终 JAR SHA256
+  `3D615C9E4C457915A3F0669C99994A309673423E656A8DE4FE520FCC324AD4F0`，开发端与
+  `TestClient` 一致。TestClient 0.8.9 实机复验：加载 `0.8.9-r1614-pure`，整套盔甲
+  `fullSet=true`、`armor=20`，正/背面和装备站预览均为完整身体；装备站/背包/腰射
+  `demo complete`、`shotSeq 1→2→3`。证据：
+  `Docs\Evidence\20261220-181700-armor-body-fix-0.8.9\summary.json`。
+  `[构建 + 73/73 GameTest + TestClient 装备站预览/世界渲染/装备站实机已验证]`
+

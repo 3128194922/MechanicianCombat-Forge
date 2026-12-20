@@ -98,6 +98,14 @@
 
 - `gradlew build --offline`（含静态资源、注册表与网络契约）通过。
 - `gradlew runGameTestServer --offline`：73/73 GameTest 通过。
+- `0.8.9-r1614-pure` 修复穿戴机械师盔甲后身体消失：Forge 1.20.1 的
+  `VertexConsumer` 需要显式 `endVertex()`，补齐盔甲几何及审计出的同类遗漏共 13 处，
+  新增 `VertexConsumerEndContract` 防回归；最终 JAR SHA256
+  `3D615C9E4C457915A3F0669C99994A309673423E656A8DE4FE520FCC324AD4F0`。
+  `TestClient` 已复验加载 `0.8.9-r1614-pure`：第三人称正/背面、第一人称和装备站
+  预览均显示完整盔甲身体；装备站/背包/腰射演示仍 PASS（`fullSet=true→false`、
+  `shotSeq 1→2→3`、`demo complete`）。证据：
+  `Docs\Evidence\20261220-181700-armor-body-fix-0.8.9\summary.json`。
 - `0.8.8-r1614-pure` 最终 JAR SHA256 为
   `6E1BB33C5E103AADF522DFF70D2F7D6CAF4B104DED4E63D999E20DC1D47926A4`（开发端与
   `TestClient` 一致），已完成 `TestClient`（Forge 47.4.28 / Java 17）实机验收：
