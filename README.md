@@ -59,7 +59,7 @@
 
 - **Accessories → Curios**：旧版 Accessories 背包兼容层映射到 Curios `back` 槽，`cape` 标签映射到 `charm` 槽；r1614 的机械师底衣改为 HEAD 装备槽并作为背包数据持久化控制器，护甲模块存于底衣控制器。
 - **原版风弹 → 自带风弹**：1.20.1 没有原版风弹，因此新增 `tkgun:wind_charge` 物品、实体、方块交互、击退和坠落保护逻辑。
-- **熔铁弩矢忠诚**：按 1.20.1 的附魔与三叉戟返航机制重写，支持附魔台和铁砧，并保留撞方块后 50% 消失的规则。
+- **熔铁弩矢**：按 r1614 保持不可附魔并持续清除已有附魔；Forge 1.20.1 主手近战属性对齐三叉戟（攻击 9.6、攻速 -2.9），保留撞方块后 50% 消失的规则。
 - **Combat Roll / Shoulder Surfing**：作为可选联动接入；未安装时不影响模组基础功能。
 
 ### 渲染与动画
@@ -97,7 +97,20 @@
 ## 当前状态与验证结果
 
 - `gradlew build --offline`（含静态资源、注册表与网络契约）通过。
-- `gradlew runGameTestServer --offline`：64/64 GameTest 通过。
+- `gradlew runGameTestServer --offline`：73/73 GameTest 通过。
+- `0.8.8-r1614-pure` 最终 JAR SHA256 为
+  `6E1BB33C5E103AADF522DFF70D2F7D6CAF4B104DED4E63D999E20DC1D47926A4`（开发端与
+  `TestClient` 一致），已完成 `TestClient`（Forge 47.4.28 / Java 17）实机验收：
+  - 主演示 PASS：38 次动画切换、`Focus_ready`、8 段专注射击步骤、翻滚 2 次、滑铲 1 次、
+    `spawn=true` 11 次、日志 `script complete`，`tkgun` 错误 0。
+  - 装备站 / 背包页 / 腰射 PASS：两个自定义界面实际打开，`fullSet=true` →
+    `unequipped fullSet=false`，静止/移动腰射 `shotSeq 1→2→3`，日志 `demo complete`，
+    `tkgun` 错误 0。
+  - 验收中修复：Curios `onUnequip` 原栈传参、着装台破坏掉落不复制模块、配方编辑器写入
+    1.20.1 `recipes` 并可由 `RecipeManager` 重载、悬浮三叉戟重力与朝向、灵魂锚/战旗第一
+    人称取消原版手、熔铁傀儡绑定/护卫/协战/跟随、熔铁弩矢禁附魔与近战属性、双语
+    `tkgun.*` 别名与上游一致、HUD 图标 UV/界面淡入/背部 Molang 缓存等客户端兼容项。
+  - 证据：`Docs\Evidence\20261220-161200-r1614-acceptance-0.8.8\summary.json`。
 - `0.8.7-r1614-pure` 最终 JAR 已完成 `TestClient`（Forge 47.4.28 / Java 17）三组定向验收，
   两端 SHA256 为 `BFD3BF26EC26881BD72335375FD2F1110430EDB8D46E619A3CC901429475A664`：
   - 三把重炮（`bowgun` / `abyssal_ancient_cannon` / `veritas_et_justitia`）PASS：

@@ -1,6 +1,7 @@
 package com.mechaniciancombat.client.screen;
 
 import com.mechaniciancombat.client.ClientNetwork;
+import com.mechaniciancombat.client.ModGuiFadeOverlay;
 import com.mechaniciancombat.net.RecipeEditorActionPayload;
 import com.mechaniciancombat.screen.RecipeEditorScreenHandler;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -160,6 +161,7 @@ public final class RecipeEditorScreen extends AbstractContainerScreen<RecipeEdit
 					Component.translatable("screen.tkgun.recipe_editor.cooking_time"),
 					leftPos + 84, topPos + 221, 0xFF404040, false);
 		}
+		ModGuiFadeOverlay.render(this, graphics);
 	}
 
 	@Override

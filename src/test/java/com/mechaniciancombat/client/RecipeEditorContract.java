@@ -5,6 +5,8 @@ import com.google.gson.JsonParser;
 
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 /** 配方编辑器：本地化键与核心类必须存在。 */
 public final class RecipeEditorContract {
@@ -35,7 +37,28 @@ public final class RecipeEditorContract {
 				"com.mechaniciancombat.mixin.MechanicianBrewingStandMixin"}) {
 			Class.forName(type, false, RecipeEditorContract.class.getClassLoader());
 		}
+		requireRecipeDataPath();
 		System.out.println("RecipeEditorContract: editor screen, payload and brewing recipes aligned");
+	}
+
+	private static void requireRecipeDataPath() throws Exception {
+		Path path = Path.of(
+				"src/main/java/com/mechaniciancombat/screen/RecipeEditorScreenHandler.java");
+		if (!Files.isRegularFile(path)) {
+			throw new AssertionError("missing RecipeEditorScreenHandler source");
+		}
+		String source = Files.readString(path, StandardCharsets.UTF_8)
+				.replaceAll("(?s)/\\*.*?\\*/", "")
+				.replaceAll("(?m)//.*$", "")
+				.replaceAll("\\s+", "");
+		if (!source.contains("page==PAGE_BREWING?\"brewing\":\"recipes\"")) {
+			throw new AssertionError(
+					"recipe editor must write 1.20.1 data/<namespace>/recipes");
+		}
+		if (source.contains("page==PAGE_BREWING?\"brewing\":\"recipe\"")) {
+			throw new AssertionError(
+					"recipe editor must not use the 1.21 singular recipe directory");
+		}
 	}
 
 	private static JsonObject read(String path) throws Exception {

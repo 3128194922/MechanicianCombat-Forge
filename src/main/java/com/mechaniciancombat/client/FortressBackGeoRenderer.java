@@ -112,8 +112,13 @@ public final class FortressBackGeoRenderer
 				FortressBackAnimatable.forPlayer(player);
 		animatable.updateMotion(player, gunId, chestCompYDeg, chestCompZDeg);
 		RenderType layer = RenderType.entityCutoutNoCull(renderer.textureId);
-		renderer.render(matrices, animatable, consumers, layer,
-				null, light);
+		TkGunMolang.setActiveBack(animatable);
+		try {
+			renderer.render(matrices, animatable, consumers, layer,
+					null, light);
+		} finally {
+			TkGunMolang.clearActiveBack();
+		}
 	}
 
 	@Override

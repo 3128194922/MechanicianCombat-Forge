@@ -88,6 +88,183 @@ public final class Module3And4GameTests {
 		helper.succeed();
 	}
 
+	@GameTest(template = "empty", timeoutTicks = 40)
+	public static void backpackCuriosUnequipReturnsStoredAmmo(GameTestHelper helper) {
+		var level = helper.getLevel();
+		FakePlayer owner = player(helper, "curios_unequip");
+		ItemStack backpack = new ItemStack(ModRegistries.COMBAT_BACKPACK.get());
+		com.mechaniciancombat.item.BackpackUpgradeData.installCore(backpack);
+		com.mechaniciancombat.item.BackpackUpgradeData.installLauncher(backpack);
+		com.mechaniciancombat.item.BackpackUpgradeData.setLauncherType(backpack,
+				com.mechaniciancombat.item.BackpackUpgradeData.LauncherType.JUMP_THRUSTER);
+		com.mechaniciancombat.item.BackpackAmmoData.ensureBackpackId(backpack);
+		com.mechaniciancombat.item.BackpackAmmoData.setStored(backpack,
+				new ItemStack(net.minecraft.world.item.Items.FIREWORK_ROCKET, 8),
+				level.registryAccess());
+		helper.assertTrue(com.mechaniciancombat.item.BackpackAmmoData.stored(
+						backpack, level.registryAccess()).getCount() == 8,
+				"fixture backpack must store eight fireworks");
+
+		// Curios 5.11.1: onUnequip(context, newStack, originalStack).
+		owner.getInventory().setItem(0, backpack);
+		((top.theillusivec4.curios.api.type.capability.ICurioItem)
+				ModRegistries.COMBAT_BACKPACK.get()).onUnequip(
+				new top.theillusivec4.curios.api.SlotContext(
+						"back", owner, 0, false, true),
+				ItemStack.EMPTY, backpack);
+
+		int returned = 0;
+		for (ItemStack stack : owner.getInventory().items) {
+			if (stack.is(net.minecraft.world.item.Items.FIREWORK_ROCKET)) {
+				returned += stack.getCount();
+			}
+		}
+		boolean storedCleared = com.mechaniciancombat.item.BackpackAmmoData.stored(
+				backpack, level.registryAccess()).isEmpty();
+		var ledger = com.mechaniciancombat.item.BackpackAmmoReturnState.get(owner);
+		int pending = ledger == null ? -1
+				: ledger.entriesFor(owner.getUUID()).size();
+		owner.getInventory().clearContent();
+		if (ledger != null) {
+			ledger.discardPlayer(owner.getUUID());
+		}
+
+		helper.assertTrue(returned == 8,
+				"Curios unequip must return all stored rockets, got " + returned);
+		helper.assertTrue(storedCleared,
+				"returned ammo must be cleared from the unequipped backpack");
+		helper.assertTrue(pending == 0,
+				"return transaction must complete without pending retries");
+		helper.succeed();
+	}
+
+	@GameTest(template = "empty", timeoutTicks = 40)
+	public static void breakingOpenBackpackTableDoesNotDuplicateModules(
+			GameTestHelper helper) {
+		var level = helper.getLevel();
+		FakePlayer owner = player(helper, "table_drop_no_dupe");
+		var server = level.getServer();
+		injectOnlinePlayer(server, owner);
+		ItemStack backpack = new ItemStack(ModRegistries.COMBAT_BACKPACK.get());
+		try {
+			top.theillusivec4.curios.api.CuriosApi.getCuriosInventory(owner)
+					.resolve().orElseThrow(() ->
+							new AssertionError("FakePlayer has no Curios inventory"))
+					.setEquippedCurio("back", 0, backpack);
+			helper.assertTrue(!com.mechaniciancombat.block.BackpackWorkstationBinding
+							.equipped(owner).isEmpty(),
+					"fixture backpack must be equipped in Curios");
+
+			net.minecraft.core.BlockPos pos = helper.absolutePos(
+					new net.minecraft.core.BlockPos(4, 2, 4));
+			level.setBlockAndUpdate(pos,
+					ModRegistries.ARMOR_DRESSING_STATION_BLOCK.get()
+							.defaultBlockState());
+			var station = (com.mechaniciancombat.block.ArmorDressingStationBlockEntity)
+					level.getBlockEntity(pos);
+			helper.assertTrue(station != null,
+					"dressing station block entity must exist");
+			owner.moveTo(pos.getX() + 0.5D, pos.getY() + 1.0D,
+					pos.getZ() + 0.5D, 0.0F, 0.0F);
+			var menu = new com.mechaniciancombat.screen
+					.BackpackModificationTableScreenHandler(
+							91, owner.getInventory(), pos);
+
+			station.backpackInventory().setItem(
+					com.mechaniciancombat.block.BackpackWorkstationStorage
+							.PART_SLOT_START,
+					new ItemStack(ModRegistries.BACKPACK_CORE.get()));
+			station.backpackInventory().setItem(
+					com.mechaniciancombat.block.BackpackWorkstationStorage
+							.PART_SLOT_START + 1,
+					new ItemStack(ModRegistries.PORTABLE_LAUNCHER.get()));
+			menu.slotsChanged(station.backpackInventory());
+
+			ItemStack equipped =
+					com.mechaniciancombat.block.BackpackWorkstationBinding
+							.equipped(owner);
+			helper.assertTrue(com.mechaniciancombat.item.BackpackUpgradeData
+							.hasCore(equipped)
+							&& com.mechaniciancombat.item.BackpackUpgradeData
+									.hasLauncher(equipped),
+					"sync must install the staged modules into the Curios backpack");
+			helper.assertTrue(station.backpackForDrops(level)
+							.getItem() == ModRegistries.COMBAT_BACKPACK.get()
+							&& com.mechaniciancombat.item.BackpackUpgradeData
+									.hasCore(station.backpackForDrops(level)),
+					"drop guard must inspect the real equipped Curios backpack");
+
+			level.setBlockAndUpdate(pos,
+					net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
+
+			helper.assertTrue(station.backpackInventory().isEmpty(),
+					"breaking the station must clear its staging inventory");
+			var drops = level.getEntitiesOfClass(
+					net.minecraft.world.entity.item.ItemEntity.class,
+					new net.minecraft.world.phys.AABB(pos).inflate(3.0D));
+			long droppedCores = drops.stream()
+					.map(net.minecraft.world.entity.item.ItemEntity::getItem)
+					.filter(stack -> stack.is(ModRegistries.BACKPACK_CORE.get()))
+					.mapToLong(ItemStack::getCount).sum();
+			long droppedLaunchers = drops.stream()
+					.map(net.minecraft.world.entity.item.ItemEntity::getItem)
+					.filter(stack -> stack.is(ModRegistries.PORTABLE_LAUNCHER.get()))
+					.mapToLong(ItemStack::getCount).sum();
+			ItemStack remains =
+					com.mechaniciancombat.block.BackpackWorkstationBinding
+							.equipped(owner);
+			helper.assertTrue(droppedCores == 0 && droppedLaunchers == 0,
+					"installed modules must not drop from staging copies");
+			helper.assertTrue(remains.is(ModRegistries.COMBAT_BACKPACK.get())
+							&& remains.getCount() == 1
+							&& com.mechaniciancombat.item.BackpackUpgradeData
+									.hasCore(remains)
+							&& com.mechaniciancombat.item.BackpackUpgradeData
+									.hasLauncher(remains),
+					"single Curios backpack must remain the only module owner");
+		} finally {
+			removeOnlinePlayer(server, owner);
+		}
+		helper.succeed();
+	}
+
+	@SuppressWarnings("unchecked")
+	private static void injectOnlinePlayer(
+			net.minecraft.server.MinecraftServer server, FakePlayer player) {
+		try {
+			var playerList = server.getPlayerList();
+			var playersField = net.minecraft.server.players.PlayerList.class
+					.getDeclaredField("players");
+			playersField.setAccessible(true);
+			((List<ServerPlayer>) playersField.get(playerList)).add(player);
+			var byUuidField = net.minecraft.server.players.PlayerList.class
+					.getDeclaredField("playersByUUID");
+			byUuidField.setAccessible(true);
+			((java.util.Map<UUID, ServerPlayer>) byUuidField.get(playerList))
+					.put(player.getUUID(), player);
+		} catch (ReflectiveOperationException error) {
+			throw new AssertionError("cannot inject GameTest player", error);
+		}
+	}
+
+	private static void removeOnlinePlayer(
+			net.minecraft.server.MinecraftServer server, FakePlayer player) {
+		var playerList = server.getPlayerList();
+		try {
+			var playersField = net.minecraft.server.players.PlayerList.class
+					.getDeclaredField("players");
+			playersField.setAccessible(true);
+			((List<?>) playersField.get(playerList)).remove(player);
+			var byUuidField = net.minecraft.server.players.PlayerList.class
+					.getDeclaredField("playersByUUID");
+			byUuidField.setAccessible(true);
+			((java.util.Map<?, ?>) byUuidField.get(playerList))
+					.remove(player.getUUID());
+		} catch (ReflectiveOperationException error) {
+			throw new AssertionError("cannot remove GameTest player", error);
+		}
+	}
+
 	@GameTest(template = "empty", timeoutTicks = 20)
 	public static void recipeEditorMenuBuilds(GameTestHelper helper) {
 		FakePlayer player = player(helper, "recipe_editor_menu");
@@ -348,9 +525,9 @@ public final class Module3And4GameTests {
 				net.minecraft.world.level.storage.LevelResource.DATAPACK_DIR)
 				.resolve("mechaniciancombat_live");
 		java.nio.file.Path file = root.resolve("data").resolve("tkgun_custom")
-				.resolve("recipe").resolve(recipeId + ".json");
+				.resolve("recipes").resolve(recipeId + ".json");
 		helper.assertTrue(java.nio.file.Files.isRegularFile(file),
-				"recipe json must be written to the live datapack");
+				"recipe json must be written to the 1.20.1 recipes directory");
 		String saved = java.nio.file.Files.readString(file,
 				java.nio.charset.StandardCharsets.UTF_8);
 		com.google.gson.JsonObject json =
@@ -364,10 +541,126 @@ public final class Module3And4GameTests {
 						.contains("file/mechaniciancombat_live"),
 				"live datapack must be enabled");
 
-		// 清理，避免污染后续测试存档。
-		java.nio.file.Files.deleteIfExists(file);
+		awaitLoadedRecipe(helper, server,
+				new net.minecraft.resources.ResourceLocation(
+						"tkgun_custom", recipeId),
+				file, player, 30);
+	}
+
+	private static void awaitLoadedRecipe(GameTestHelper helper,
+			net.minecraft.server.MinecraftServer server,
+			net.minecraft.resources.ResourceLocation recipeId,
+			java.nio.file.Path file, FakePlayer player, int attempts) {
+		var recipe = server.getRecipeManager().byKey(recipeId);
+		if (recipe.isPresent()) {
+			boolean correctResult = recipe.get().getResultItem(
+					server.registryAccess()).is(net.minecraft.world.item.Items.STICK);
+			cleanupRecipeTest(server, file, player);
+			if (!correctResult) {
+				helper.fail("reloaded recipe result must match the edited output");
+				return;
+			}
+			helper.succeed();
+			return;
+		}
+		if (attempts <= 0) {
+			cleanupRecipeTest(server, file, player);
+			helper.fail("saved recipe must load into the server RecipeManager");
+			return;
+		}
+		helper.runAfterDelay(5L, () -> awaitLoadedRecipe(
+				helper, server, recipeId, file, player, attempts - 1));
+	}
+
+	private static void cleanupRecipeTest(
+			net.minecraft.server.MinecraftServer server,
+			java.nio.file.Path file, FakePlayer player) {
+		try {
+			java.nio.file.Files.deleteIfExists(file);
+		} catch (java.io.IOException error) {
+			throw new AssertionError("failed to clean recipe test file", error);
+		}
 		server.getPlayerList().deop(player.getGameProfile());
+	}
+
+	@GameTest(template = "empty", timeoutTicks = 40)
+	public static void floatingTridentOrientationFollowsUpstream(
+			GameTestHelper helper) {
+		var level = helper.getLevel();
+		FakePlayer owner = player(helper, "floating_trident_orientation");
+		var trident = new net.minecraft.world.entity.projectile.ThrownTrident(
+				level, owner,
+				new ItemStack(net.minecraft.world.item.Items.TRIDENT));
+		trident.moveTo(0.5D, 5.0D, 0.5D, 0.0F, 0.0F);
+		trident.setNoGravity(true);
+		trident.setNoPhysics(true);
+		trident.setSilent(true);
+		trident.setDeltaMovement(net.minecraft.world.phys.Vec3.ZERO);
+		trident.tick();
+		helper.assertTrue(Math.abs(trident.getXRot() - 90.0F) < 0.001F
+						&& Math.abs(trident.xRotO - 90.0F) < 0.001F,
+				"silent floating trident must stand upright with pitch 90");
+
+		trident.setSilent(false);
+		trident.setDeltaMovement(1.0D, 0.5D, 0.0D);
+		trident.yRotO = -90.0F;
+		trident.xRotO = -90.0F;
+		trident.tick();
+		var velocity = trident.getDeltaMovement();
+		double horizontal = Math.sqrt(
+				velocity.x * velocity.x + velocity.z * velocity.z);
+		float expectedYaw = (float) (
+				net.minecraft.util.Mth.atan2(velocity.x, velocity.z)
+						* (180.0D / Math.PI));
+		float expectedPitch = (float) (
+				net.minecraft.util.Mth.atan2(velocity.y, horizontal)
+						* (180.0D / Math.PI));
+		helper.assertTrue(Math.abs(net.minecraft.util.Mth.wrapDegrees(
+						trident.getYRot() - expectedYaw)) < 0.01F,
+				"non-silent floating trident yaw must follow velocity");
+		helper.assertTrue(Math.abs(trident.getXRot() - expectedPitch) < 0.01F,
+				"non-silent floating trident pitch must follow velocity");
+		assertOrientationLag(helper, trident);
+
+		trident.setDeltaMovement(-1.0D, -0.5D, 0.0D);
+		trident.tick();
+		velocity = trident.getDeltaMovement();
+		horizontal = Math.sqrt(
+				velocity.x * velocity.x + velocity.z * velocity.z);
+		expectedYaw = (float) (
+				net.minecraft.util.Mth.atan2(velocity.x, velocity.z)
+						* (180.0D / Math.PI));
+		expectedPitch = (float) (
+				net.minecraft.util.Mth.atan2(velocity.y, horizontal)
+						* (180.0D / Math.PI));
+		helper.assertTrue(Math.abs(net.minecraft.util.Mth.wrapDegrees(
+						trident.getYRot() - expectedYaw)) < 0.01F,
+				"reversed floating trident yaw must follow velocity");
+		helper.assertTrue(Math.abs(trident.getXRot() - expectedPitch) < 0.01F,
+				"reversed floating trident pitch must follow velocity");
+		assertOrientationLag(helper, trident);
+
+		var molten = new com.mechaniciancombat.entity.MoltenTridentEntity(
+				ModRegistries.MOLTEN_TRIDENT_ENTITY.get(), level);
+		molten.moveTo(0.5D, 5.0D, 0.5D, 0.0F, 15.0F);
+		molten.xRotO = 15.0F;
+		molten.setNoGravity(true);
+		molten.setNoPhysics(true);
+		molten.setSilent(true);
+		molten.tick();
+		helper.assertTrue(Math.abs(molten.getXRot() - 90.0F) > 0.01F,
+				"MoltenTridentEntity must be excluded from floating orientation");
 		helper.succeed();
+	}
+
+	private static void assertOrientationLag(
+			GameTestHelper helper,
+			net.minecraft.world.entity.projectile.ThrownTrident trident) {
+		helper.assertTrue(Math.abs(net.minecraft.util.Mth.wrapDegrees(
+						trident.yRotO - trident.getYRot())) <= 90.01F,
+				"previous yaw must stay within the upstream 90-degree cap");
+		helper.assertTrue(Math.abs(trident.xRotO - trident.getXRot()) <= 45.01F,
+				"previous pitch must stay within the upstream 45-degree cap");
 	}
 
 	private static void toggleHelmet(ServerPlayer player) {

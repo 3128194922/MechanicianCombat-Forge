@@ -41,8 +41,8 @@ public class AccessoryItem extends Item implements ICurioItem {
 	}
 
 	@Override
-	public void onUnequip(SlotContext context, ItemStack stack,
-			ItemStack after) {
+	public void onUnequip(SlotContext context, ItemStack newStack,
+			ItemStack stack) {
 		onUnequip(stack, reference(context));
 	}
 

@@ -60,7 +60,7 @@ public final class ModGuiFadeOverlay {
 
 	private static boolean isModGui(Screen screen) {
 		return screen != null && screen.getClass().getName()
-				.startsWith("com.tk.gun.client.screen.");
+				.startsWith("com.mechaniciancombat.client.screen.");
 	}
 
 	private ModGuiFadeOverlay() {

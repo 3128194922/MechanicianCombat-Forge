@@ -230,6 +230,22 @@ public final class ArmorDressingStationBlockEntity extends BlockEntity
 		return backpackInventory;
 	}
 
+	@Override
+	public ItemStack backpackForDrops(Level level) {
+		if (backpackOwner != null && level instanceof ServerLevel serverLevel) {
+			var player = serverLevel.getServer().getPlayerList()
+					.getPlayer(backpackOwner);
+			if (player != null) {
+				ItemStack equipped =
+						BackpackWorkstationBinding.equipped(player);
+				if (!equipped.isEmpty()) {
+					return equipped;
+				}
+			}
+		}
+		return BackpackWorkstationStorage.super.backpackForDrops(level);
+	}
+
 	public void dropInventory(Level level, BlockPos pos) {
 		dropBackpackInventory(level, pos);
 		setChanged();

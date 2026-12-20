@@ -485,7 +485,7 @@ public final class EquipmentModificationScreen
 			player.yHeadRot = 180.0F;
 			float spin = (Util.getMillis() % 12000L)
 					/ 12000.0F * 360.0F;
-			float scale = ArmorPreviewConfig.scale() / 1.0F;
+			float scale = ArmorPreviewConfig.scale() / player.getScale();
 			Vector3f translation = new Vector3f(
 					0.0F,
 					player.getBbHeight() / 2.0F + 0.0625F * scale,

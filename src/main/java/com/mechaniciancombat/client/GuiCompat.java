@@ -37,6 +37,11 @@ public final class GuiCompat {
 						0, 22, 24, 23);
 				return;
 			}
+			if (sprite.getPath().equals("hud/hotbar_offhand_right")) {
+				graphics.blit(VANILLA_WIDGETS, x, y,
+						53, 22, width, height);
+				return;
+			}
 			int[] uv = vanillaIcon(sprite.getPath());
 			if (uv != null) {
 				graphics.blit(VANILLA_ICONS, x, y, uv[0], uv[1],
@@ -108,26 +113,55 @@ public final class GuiCompat {
 	}
 
 	private static int[] vanillaIcon(String path) {
+		if (path.equals("hud/heart/container")
+				|| path.equals("hud/heart/container_blinking")) {
+			return new int[]{
+					path.endsWith("_blinking") ? 25 : 16, 0
+			};
+		}
 		if (path.startsWith("hud/heart/")) {
 			String name = path.substring("hud/heart/".length());
-			int row = name.contains("withered") ? 18
-					: name.contains("poisoned") ? 9 : 0;
-			if (name.contains("absorbing") || name.contains("boosted")) {
-				row = 27;
+			int index;
+			boolean canBlink;
+			if (name.startsWith("withered_")) {
+				index = 6;
+				canBlink = true;
+			} else if (name.startsWith("poisoned_")) {
+				index = 4;
+				canBlink = true;
+			} else if (name.startsWith("absorbing_")) {
+				index = 8;
+				canBlink = false;
+			} else if (name.startsWith("frozen_")) {
+				index = 9;
+				canBlink = false;
+			} else if (name.startsWith("full")
+					|| name.startsWith("half")) {
+				index = 2;
+				canBlink = true;
+			} else {
+				return null;
 			}
 			boolean half = name.contains("half");
-			int col = half ? 18 : 9;
-			return new int[]{col, row};
+			boolean blinking = name.endsWith("_blinking");
+			int offset = half ? 1 : 0;
+			if (canBlink && blinking) {
+				offset += 2;
+			}
+			return new int[]{16 + (index * 2 + offset) * 9, 0};
 		}
 		if (path.startsWith("hud/food_")) {
 			String name = path.substring("hud/food_".length());
-			int row = name.contains("hunger") ? 45 : 36;
-			int col = name.contains("half") ? 18
-					: name.contains("empty") ? 0 : 9;
-			return new int[]{col, row};
-		}
-		if (path.equals("hud/heart/container")) {
-			return new int[]{0, 0};
+			boolean hunger = name.endsWith("_hunger");
+			boolean half = name.contains("half");
+			boolean empty = name.contains("empty");
+			int col = hunger ? 52 : 16;
+			if (half) {
+				col += 9;
+			} else if (!empty) {
+				col += 18;
+			}
+			return new int[]{col, 27};
 		}
 		return null;
 	}

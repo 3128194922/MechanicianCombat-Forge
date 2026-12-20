@@ -76,6 +76,7 @@ public final class MoltenGolemEntity extends IronGolem implements GeoEntity, Own
 	private int attackElapsed;
 	private boolean attackDamageDone;
 	private AttackKind attackKind = AttackKind.NONE;
+	private UUID ownerUuid;
 	private VisualState clientVisualState = VisualState.IDLE;
 	private int clientVisualTicks;
 	private int clientAttackEffectMask;
@@ -89,7 +90,6 @@ public final class MoltenGolemEntity extends IronGolem implements GeoEntity, Own
 		setVisualState(VisualState.LANDING);
 		setNoAi(true);
 		goalSelector.addGoal(3, new FollowSummonerGoal(this, 1.0D, 6.0D, 3.0D));
-		targetSelector.addGoal(1, new OwnerCombatGoal(this));
 	}
 
 	public enum VisualState {
@@ -178,7 +178,9 @@ public final class MoltenGolemEntity extends IronGolem implements GeoEntity, Own
 			}
 			return;
 		}
-		if (getTarget() != null && !canDamage(getTarget())) setTarget(null);
+		if (ownerUuid == null) {
+			bindNearestSummoner();
+		}
 		if (atk3Cooldown > 0) {
 			atk3Cooldown--;
 		}
@@ -189,6 +191,7 @@ public final class MoltenGolemEntity extends IronGolem implements GeoEntity, Own
 			tickSummoning();
 			return;
 		}
+		tickOwnerTargeting();
 		if (attackKind != AttackKind.NONE) {
 			tickAttack();
 			return;
@@ -212,8 +215,9 @@ public final class MoltenGolemEntity extends IronGolem implements GeoEntity, Own
 
 	@Override
 	public boolean doHurtTarget(Entity target) {
-		if (level().isClientSide() || !(target instanceof LivingEntity living) || !canDamage(living) || attackKind != AttackKind.NONE
-				|| summonTicks > 0 || CombatTargeting.isGolem(target)) {
+		if (level().isClientSide() || target == null || attackKind != AttackKind.NONE
+				|| summonTicks > 0 || CombatTargeting.isGolem(target)
+				|| target instanceof LivingEntity living && isOwnerAllied(living)) {
 			return false;
 		}
 		AttackKind next = chooseAttack();
@@ -231,12 +235,6 @@ public final class MoltenGolemEntity extends IronGolem implements GeoEntity, Own
 			atk2Cooldown = ATK2_COOLDOWN_TICKS;
 		}
 		return true;
-	}
-
-	@Override
-	public boolean canAttackType(EntityType<?> type) {
-		return getOwnerUUID() != null && (type == EntityType.PLAYER || type == EntityType.CREEPER)
-				|| super.canAttackType(type);
 	}
 
 	private AttackKind chooseAttack() {
@@ -367,7 +365,10 @@ public final class MoltenGolemEntity extends IronGolem implements GeoEntity, Own
 		if (CombatTargeting.isGolem(entity)) {
 			return false;
 		}
-		if (isAlliedTo(entity)) {
+		if (ownerUuid != null && ownerUuid.equals(entity.getUUID())) {
+			return false;
+		}
+		if (isOwnerAllied(entity)) {
 			return false;
 		}
 		LivingEntity currentTarget = getTarget();
@@ -502,16 +503,31 @@ public final class MoltenGolemEntity extends IronGolem implements GeoEntity, Own
 		return serverWorld.getPlayerByUUID(ownerUuid);
 	}
 
+	private void bindNearestSummoner() {
+		Player nearest = level().getNearestPlayer(this, 16.0D);
+		if (nearest != null && nearest.isAlive()) {
+			setSummoner(nearest.getUUID());
+		}
+	}
+
 	public void setSummoner(UUID summoner) {
+		this.ownerUuid = summoner;
 		entityData.set(OWNER, Optional.ofNullable(summoner));
 		if (getTarget() != null && isAlliedTo(getTarget())) setTarget(null);
 	}
 
 	@Override
-	public UUID getOwnerUUID() { return entityData.get(OWNER).orElse(null); }
+	public UUID getOwnerUUID() {
+		return level().isClientSide()
+				? entityData.get(OWNER).orElse(null) : ownerUuid;
+	}
 
 	public UUID getOwnerUuid() {
 		return getOwnerUUID();
+	}
+
+	public boolean isTamed() {
+		return getOwnerUuid() != null;
 	}
 
 	public boolean isOwner(LivingEntity entity) {
@@ -525,15 +541,48 @@ public final class MoltenGolemEntity extends IronGolem implements GeoEntity, Own
 
 	@Override
 	public boolean isAlliedTo(Entity entity) {
-		UUID owner = getOwnerUUID();
-		if (owner != null) {
-			if (owner.equals(entity.getUUID())) return true;
-			if (entity instanceof OwnableEntity pet && owner.equals(pet.getOwnerUUID())) return true;
-			Player player = getSummoner();
-			if (player != null && (player.isAlliedTo(entity)
-					|| entity instanceof Player other && !player.canHarmPlayer(other))) return true;
+		return entity instanceof LivingEntity living && isOwnerAllied(living)
+				|| super.isAlliedTo(entity);
+	}
+
+	private boolean isOwnerAllied(LivingEntity entity) {
+		if (entity == this || !entity.isAlive() || entity.isSpectator()) {
+			return false;
 		}
-		return super.isAlliedTo(entity);
+		Player owner = getSummoner();
+		if (isOwner(entity) || CombatTargeting.isFriendlyTo(entity, owner)) {
+			return true;
+		}
+		UUID ownerUuid = getOwnerUuid();
+		return ownerUuid != null && entity instanceof OwnableEntity pet
+				&& ownerUuid.equals(pet.getOwnerUUID());
+	}
+
+	private void tickOwnerTargeting() {
+		Player owner = getSummoner();
+		if (owner == null || !owner.isAlive()) {
+			return;
+		}
+		LivingEntity current = getTarget();
+		if (current != null && (!current.isAlive() || isOwnerAllied(current))) {
+			setTarget(null);
+		}
+		LivingEntity attacker = owner.getLastHurtByMob();
+		if (isValidOwnerThreat(attacker, owner)) {
+			setTarget(attacker);
+			return;
+		}
+		if (getTarget() == null) {
+			LivingEntity attacked = owner.getLastHurtMob();
+			if (isValidOwnerThreat(attacked, owner)) {
+				setTarget(attacked);
+			}
+		}
+	}
+
+	private boolean isValidOwnerThreat(LivingEntity threat, Player owner) {
+		return threat != null && threat.isAlive() && threat != owner
+				&& !isOwnerAllied(threat);
 	}
 
 	@Override
@@ -608,8 +657,7 @@ public final class MoltenGolemEntity extends IronGolem implements GeoEntity, Own
 			return false;
 		}
 		if (!level().isClientSide() && source.getEntity() instanceof LivingEntity attacker
-				&& attacker.isAlive() && !attacker.isSpectator() && attacker != this
-				&& !CombatTargeting.isGolem(attacker) && !isAlliedTo(attacker)) {
+				&& !isOwnerAllied(attacker)) {
 			setTarget(attacker);
 		}
 		return super.hurt(source, amount);
@@ -690,60 +738,12 @@ public final class MoltenGolemEntity extends IronGolem implements GeoEntity, Own
 		return animationCache;
 	}
 
-	private static final class OwnerCombatGoal extends Goal {
-		private final MoltenGolemEntity golem;
-		private LivingEntity enemy;
-		private int hurtTimestamp;
-		private int attackTimestamp;
-		private boolean defending;
-
-		private OwnerCombatGoal(MoltenGolemEntity golem) {
-			this.golem = golem;
-			setFlags(EnumSet.of(Flag.TARGET));
-		}
-
-		@Override
-		public boolean canUse() {
-			Player owner = golem.getSummoner();
-			if (owner == null || !owner.isAlive() || owner.isSpectator()) return false;
-			LivingEntity attacker = owner.getLastHurtByMob();
-			if (owner.getLastHurtByMobTimestamp() != hurtTimestamp && valid(attacker)) {
-				enemy = attacker;
-				defending = true;
-				return true;
-			}
-			LivingEntity victim = owner.getLastHurtMob();
-			if (owner.getLastHurtMobTimestamp() != attackTimestamp && valid(victim)) {
-				enemy = victim;
-				defending = false;
-				return true;
-			}
-			return false;
-		}
-
-		private boolean valid(LivingEntity target) {
-			return target != null && target.isAlive() && !target.isSpectator()
-					&& !CombatTargeting.isGolem(target) && !golem.isAlliedTo(target)
-					&& golem.canAttack(target);
-		}
-
-		@Override
-		public void start() {
-			Player owner = golem.getSummoner();
-			if (owner == null) return;
-			if (defending) hurtTimestamp = owner.getLastHurtByMobTimestamp();
-			else attackTimestamp = owner.getLastHurtMobTimestamp();
-			golem.setTarget(enemy);
-		}
-	}
-
 	private static final class FollowSummonerGoal extends Goal {
 		private final MoltenGolemEntity golem;
 		private final double speed;
 		private final double startDistance;
 		private final double stopDistance;
 		private Player owner;
-		private int recalculateTicks;
 
 		private FollowSummonerGoal(MoltenGolemEntity golem, double speed,
 								   double startDistance, double stopDistance) {
@@ -764,7 +764,8 @@ public final class MoltenGolemEntity extends IronGolem implements GeoEntity, Own
 				return false;
 			}
 			double distance = golem.distanceToSqr(owner);
-			return distance > startDistance * startDistance;
+			return distance > startDistance * startDistance
+					&& distance < 32.0D * 32.0D;
 		}
 
 		@Override
@@ -782,8 +783,7 @@ public final class MoltenGolemEntity extends IronGolem implements GeoEntity, Own
 		@Override
 		public void tick() {
 			golem.getLookControl().setLookAt(owner, 10.0F, 10.0F);
-			if (--recalculateTicks <= 0) {
-				recalculateTicks = 10;
+			if (golem.getNavigation().isDone()) {
 				golem.getNavigation().moveTo(owner, speed);
 			}
 		}

@@ -394,7 +394,7 @@ public final class RecipeEditorScreenHandler extends AbstractContainerMenu {
 
 	private static Path recipeDirectory(Path root, int page) {
 		return root.resolve("data").resolve(RECIPE_NAMESPACE)
-				.resolve(page == PAGE_BREWING ? "brewing" : "recipe");
+				.resolve(page == PAGE_BREWING ? "brewing" : "recipes");
 	}
 
 	private static String normalizeRecipeId(String raw) {

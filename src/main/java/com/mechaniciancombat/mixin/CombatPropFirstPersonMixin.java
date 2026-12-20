@@ -18,6 +18,32 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 /** Replaces the vanilla hand with authored hunter-anchor/turret FPA props. */
 @Mixin(ItemInHandRenderer.class)
 public abstract class CombatPropFirstPersonMixin {
+	@Inject(method = "renderHandsWithItems", at = @At("HEAD"),
+			cancellable = true)
+	private void mechaniciancombat$renderSkillFpa(float tickDelta,
+			PoseStack matrices, MultiBufferSource.BufferSource consumers,
+			LocalPlayer player, int light, CallbackInfo ci) {
+		if (TkGun.isBasicCombatWeapon(player)) {
+			return;
+		}
+		int id = player.getId();
+		boolean soulAnchor =
+				SoulAnchorSkillClientState.firstPersonActive(id);
+		boolean warBanner = WarBannerSkillClientState.isActive(id);
+		if (!soulAnchor && !warBanner) {
+			return;
+		}
+		if (soulAnchor) {
+			SoulAnchorFirstPersonRenderer.render(
+					player, tickDelta, matrices, consumers, light);
+		}
+		if (warBanner) {
+			WarBannerFirstPersonRenderer.render(
+					player, tickDelta, matrices, consumers, light);
+		}
+		ci.cancel();
+	}
+
 	@Inject(method = "renderHandsWithItems", at = @At("RETURN"))
 	private void mechaniciancombat$renderCombatPropFpa(float tickDelta,
 			PoseStack matrices, MultiBufferSource.BufferSource consumers,
@@ -25,17 +51,8 @@ public abstract class CombatPropFirstPersonMixin {
 		if (TkGun.isBasicCombatWeapon(player)) {
 			return;
 		}
-		int id = player.getId();
-		if (SoulAnchorSkillClientState.firstPersonActive(id)) {
-			SoulAnchorFirstPersonRenderer.render(
-					player, tickDelta, matrices, consumers, light);
-		}
 		CombatPropFirstPersonRenderer.renderHunterAnchor(
 				player, tickDelta, matrices, consumers, light);
-		if (WarBannerSkillClientState.isActive(id)) {
-			WarBannerFirstPersonRenderer.render(
-					player, tickDelta, matrices, consumers, light);
-		}
 		CombatPropFirstPersonRenderer.renderTurret(
 				player, tickDelta, matrices, consumers, light);
 	}

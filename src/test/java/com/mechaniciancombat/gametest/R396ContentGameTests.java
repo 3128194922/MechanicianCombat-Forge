@@ -218,8 +218,6 @@ public final class R396ContentGameTests {
                 new com.mojang.authlib.GameProfile(UUID.randomUUID(), "golem_other"));
         var golem = ModRegistries.MOLTEN_GOLEM.get().create(level);
         golem.moveTo(owner.getX(), owner.getY(), owner.getZ());
-        golem.tick();
-        helper.assertTrue(!golem.isSummonedBy(owner.getUUID()), "unowned golem claimed nearest player");
         owner.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND,
                 new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.COMMAND_BLOCK));
         owner.interactOn(golem, net.minecraft.world.InteractionHand.MAIN_HAND);

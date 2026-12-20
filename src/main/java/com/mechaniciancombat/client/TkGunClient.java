@@ -1506,6 +1506,7 @@ public class TkGunClient implements ClientModInitializer {
 			CombatBackpackGeoRenderer.clearPoseDiagnostics();
 			MechanicianArmorGeometry.clearCache();
 			HeraldWheelHud.clearMetricsCache();
+			PlayerAnimationCompat.clearCache();
 		}
 		SlashHitStencilBuffer.prewarmMainFramebuffer(client);
 		GunClientState.tickAll();

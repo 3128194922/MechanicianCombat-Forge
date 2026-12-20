@@ -1,5 +1,6 @@
 package com.mechaniciancombat.client.screen;
 
+import com.mechaniciancombat.client.ModGuiFadeOverlay;
 import com.mechaniciancombat.screen.AmmoStorageScreenHandler;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
@@ -57,6 +58,7 @@ public final class AmmoStorageScreen extends AbstractContainerScreen<AmmoStorage
 		super.render(context, mouseX, mouseY, delta);
 		// HandledScreen itself does not draw slot tooltips; inventory-like screens do it here.
 		renderTooltip(context, mouseX, mouseY);
+		ModGuiFadeOverlay.render(this, context);
 	}
 
 	/** Acceptance-only helpers that dispatch through this screen's normal slot hit-testing path. */

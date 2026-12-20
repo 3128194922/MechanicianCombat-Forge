@@ -4,7 +4,6 @@ import com.mechaniciancombat.screen.ArmorModificationTableScreenHandler;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.MenuScreens;
-import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.components.Button;
 import com.mechaniciancombat.client.ClientNetwork;
@@ -160,7 +159,7 @@ public final class ArmorModificationTableScreen
 
 			float spin = (Util.getMillis() % 12000L)
 					/ 12000.0F * 360.0F;
-			float scale = ArmorPreviewConfig.scale();
+			float scale = ArmorPreviewConfig.scale() / player.getScale();
 			Vector3f translation = new Vector3f(
 					0.0F,
 					player.getBbHeight() / 2.0F + 0.0625F * scale,
@@ -170,13 +169,14 @@ public final class ArmorModificationTableScreen
 					.rotateY((float) Math.toRadians(spin));
 			Quaternionf camera = new Quaternionf()
 					.rotateX((float) Math.toRadians(8.0F));
-			InventoryScreen.renderEntityInInventory(
+			com.mechaniciancombat.client.GuiCompat.drawEntity(
 					context,
-					(int) Math.round(leftPos + PREVIEW_X + PREVIEW_WIDTH / 2.0F
-							+ ArmorPreviewConfig.x()),
-					(int) Math.round(topPos + PREVIEW_Y + PREVIEW_HEIGHT / 2.0F
-							+ ArmorPreviewConfig.y()),
-					Math.max(1, Math.round(scale)),
+					leftPos + PREVIEW_X + PREVIEW_WIDTH / 2.0F
+							+ ArmorPreviewConfig.x(),
+					topPos + PREVIEW_Y + PREVIEW_HEIGHT / 2.0F
+							+ ArmorPreviewConfig.y(),
+					scale,
+					translation,
 					rotation,
 					camera,
 					player);

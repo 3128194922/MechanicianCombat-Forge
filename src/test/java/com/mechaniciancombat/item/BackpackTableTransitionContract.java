@@ -24,6 +24,12 @@ public final class BackpackTableTransitionContract {
 		com.mechaniciancombat.client.VentEmissionTrackerContract.main(args);
 		com.mechaniciancombat.client.GunPerspectiveGuardContract.main(args);
 		com.mechaniciancombat.RollDirectionContract.main(args);
+		try { CuriosUnequipContract.main(args); }
+		catch (Exception e) { throw new AssertionError("Curios unequip contract", e); }
+		try { com.mechaniciancombat.TridentMotionContract.main(args); }
+		catch (Exception e) { throw new AssertionError("Trident motion contract", e); }
+		try { com.mechaniciancombat.client.LocalizationAliasContract.main(args); }
+		catch (Exception e) { throw new AssertionError("Localization alias contract", e); }
 		try { com.mechaniciancombat.client.DodgeSprintControlContract.main(args); }
 		catch (Exception e) { throw new AssertionError("Dodge sprint control contract", e); }
 	}

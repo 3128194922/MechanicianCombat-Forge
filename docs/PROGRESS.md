@@ -570,3 +570,41 @@
   `Docs\Evidence\20261220-141200-testclient-noweapon-final`。真人手动操作手感、多人远端
   同步与专服全玩法回归仍未覆盖。`[构建 + 64/64 GameTest + TestClient 定向实机已验证]`
 
+### 2026-12-20：纯移植版 r1614 完整性验收与修复（0.8.8）
+
+- 验收范围：对 0.8.7 基线逐项对照上游 r1614，覆盖服务端玩法、客户端表现、资源/注册/网络/
+  本地化与 TestClient 实际客户端；发现的问题分发给独立子代理修复，再由主代理统一复核。
+- 客户端与服务端修复：
+  - `AccessoryItem.onUnequip` 改为转发 Curios 第三参原装备栈；卸下战斗背包时弹药/存储物
+    正常返还，不再把新栈当旧栈处理。
+  - `ArmorDressingStationBlockEntity.backpackForDrops(Level)` 按 `backpackOwner` 读取在线玩家
+    的真实 Curios 背包，破坏已打开的改装台不再把模块副本当掉落物复制。
+  - 配方编辑器把合成/熔炉输出写入 1.20.1 的 `data/tkgun_custom/recipes`；GameTest 通过
+    `RecipeManager` 实际重载并查到保存的配方。
+  - `TridentGravityMixin` 补齐悬浮三叉戟 tick TAIL 朝向（静默待机 pitch=90，否则按速度
+    重算 yaw/pitch，并处理 90°/45° 前值跳变）；原重力分支保持 1/3、0.017 与枪口零重力。
+  - `CombatPropFirstPersonMixin` 为灵魂锚/战旗增加 HEAD cancellable，替换原版手并避免与
+    RETURN 的 hunter/turret 合成重复；武器路径仍由 `KineticSwordFirstPersonMixin` 接管。
+  - `MoltenTridentItem` 按 r1614 关闭附魔台/铁砧忠诚入口、持续剥离已有附魔；主手属性对齐
+    攻击 9.6、攻速 -2.9，投射物构造分支保留去附魔。
+  - `MoltenGolemEntity` 恢复 r1614 的 16 格自动绑定最近玩家、主人受击反击、协战主人目标、
+    主人宠物/友方保护与 32 格跟随上限，移除不等价的旧 `OwnerCombatGoal`。
+  - `tkgun.*` 本地化别名值与上游 r1614 对齐（en_us 82 项、zh_cn 71 项；原 351 个上游键与
+    16 个本仓独有键保持完整）。
+  - 客户端兼容补丁：`GuiCompat` 修正心形/饥饿/副手图标 UV 与绘制，`ModGuiFadeOverlay` 改为
+    当前包名判定并接入各界面，`ArmorModificationTableScreen`/`EquipmentModificationScreen`
+    预览缩放统一，`FortressBackGeoRenderer` 设置/清理活动背部 Molang 上下文，
+    `TkGunClient` 在资源重载时清理 PlayerAnimation 缓存。
+- 新增/加强回归：`CuriosUnequipContract`、`TridentMotionContract`、
+  `LocalizationAliasContract`、`RecipeEditorContract`、`FirstPersonPropGatingContract` 与
+  `Module3And4GameTests`、`R1614GolemAndBoltGameTests`。
+- 验证状态：`gradlew.bat build --offline --console=plain --no-daemon` PASS（35 tasks）；
+  `runGameTestServer --offline` 73/73 PASS；最终 JAR SHA256
+  `6E1BB33C5E103AADF522DFF70D2F7D6CAF4B104DED4E63D999E20DC1D47926A4`，开发端与
+  `TestClient` 哈希一致。TestClient 0.8.8：主演示 38 steps / 11 spawn / roll 2 / sliding 1 /
+  `script complete`，装备站与腰射演示 `fullSet=true→false` / `shotSeq 1→2→3` /
+  `demo complete`，两次均 tkgun 错误 0。证据：
+  `Docs\Evidence\20261220-161200-r1614-acceptance-0.8.8\summary.json`。
+  `[构建 + 73/73 GameTest + TestClient 主演示/装备站与腰射实机已验证；真人手感、多人同步、
+  全部职业技能/弹种逐项目视仍属未验证边界]`
+
