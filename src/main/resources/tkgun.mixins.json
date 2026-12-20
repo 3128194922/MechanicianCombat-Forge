@@ -51,7 +51,6 @@
     "FallbackShoulderMouseMixin",
     "SprintDirectionInputMixin",
     "VanillaCrosshairMixin",
-    "ShoulderSurfingCrosshairMixin",
     "FocusInputLockMixin",
     "FocusMovementLockMixin",
     "InvisibleMinecartRendererMixin",

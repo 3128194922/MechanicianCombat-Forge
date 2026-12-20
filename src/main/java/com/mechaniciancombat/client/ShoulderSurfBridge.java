@@ -83,9 +83,25 @@ public final class ShoulderSurfBridge {
 			TkGun.LOGGER.info(
 					"[mechaniciancombat] ShoulderSurfing：腰射/瞄准相机耦合回调已注册");
 		} catch (Throwable throwable) {
-			TkGun.LOGGER.warn(
-					"[mechaniciancombat] ShoulderSurfing 腰射耦合回调注册失败，改用 GunCamera 直接跟随：{}",
-					throwable.toString());
+			if (modernEventHooksPresent()) {
+				ShoulderCouplingState.markRegistered();
+				TkGun.LOGGER.info(
+						"[mechaniciancombat] ShoulderSurfing 5.x：相机耦合/使用物品事件钩子已接管");
+			} else {
+				TkGun.LOGGER.warn(
+						"[mechaniciancombat] ShoulderSurfing 腰射耦合回调注册失败，改用 GunCamera 直接跟随：{}",
+						throwable.toString());
+			}
+		}
+	}
+
+	private static boolean modernEventHooksPresent() {
+		try {
+			Class.forName(
+					"com.github.exopandora.shouldersurfing.client.EventHooks");
+			return true;
+		} catch (ClassNotFoundException | LinkageError ignored) {
+			return false;
 		}
 	}
 

@@ -168,38 +168,7 @@ public final class BackpackModificationTableScreen
 	 * storage screen.
 	 */
 	public static void registerClientScreen() {
-		try {
-			Class<?> providerType = Arrays.stream(MenuScreens.class.getDeclaredClasses())
-					.filter(Class::isInterface)
-					.filter(type -> Arrays.stream(type.getDeclaredMethods())
-							.anyMatch(method -> "create".equals(method.getName())
-									|| method.getParameterCount() == 3))
-					.findFirst()
-					.orElseThrow(() -> new IllegalStateException("HandledScreens.Provider not found"));
-			Object provider = Proxy.newProxyInstance(
-					BackpackModificationTableScreen.class.getClassLoader(),
-					new Class<?>[]{providerType},
-					(proxy, method, args) -> {
-						if ("create".equals(method.getName())) {
-							return new BackpackModificationTableScreen(
-									(BackpackModificationTableScreenHandler) args[0],
-									(Inventory) args[1],
-									(Component) args[2]);
-						}
-						return null;
-					});
-			Method register = Arrays.stream(MenuScreens.class.getDeclaredMethods())
-					.filter(method -> method.getParameterCount() == 2)
-					.filter(method -> method.getParameterTypes()[0]
-							.isAssignableFrom(net.minecraft.world.inventory.MenuType.class))
-					.filter(method -> method.getParameterTypes()[1] == providerType)
-					.findFirst()
-					.orElseThrow(() -> new IllegalStateException("HandledScreens.register not found"));
-			register.setAccessible(true);
-			register.invoke(null, BackpackModificationTableScreenHandler.TYPE, provider);
-		} catch (Throwable error) {
-			com.mechaniciancombat.TkGun.LOGGER.error(
-					"[mechaniciancombat] Unable to register backpack modification table screen", error);
-		}
+		MenuScreens.register(BackpackModificationTableScreenHandler.TYPE,
+				BackpackModificationTableScreen::new);
 	}
 }

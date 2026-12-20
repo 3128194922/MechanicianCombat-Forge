@@ -50,7 +50,7 @@
 
 ### 平台与数据
 
-- 注册全部改为 Forge `DeferredRegister`，生命周期与游戏事件分离。
+- 注册通过 `RegistryBridge` 挂接 Forge `RegisterEvent`，生命周期与游戏事件分离。
 - 网络改为 Forge 1.20.1 `SimpleChannel`，沿用服务端权威的弹药、伤害、冷却和状态机设计。
 - 1.21.1 数据组件替换为 1.20.1 NBT，保留原有键含义，并处理换枪、重登、空弹匣和菜单关闭后的持久化。
 - 客户端渲染、按键和相机代码与专用服务端隔离，专用服务端不会加载 `net.minecraft.client.*`。
@@ -92,15 +92,27 @@
 - 破垒重炮迫击炮/专注装填修复、统一三把重炮图标、重炮副手激活与 F5 视角切换保护。
 - 按 r1614 补齐全部 common / client mixin 清单（含 `FireworkRocketEntityAccessor`、`HelmetOxygenPauseMixin` 等），并保留 Combat Roll / Shoulder Surfing 可选联动门控。
 
-> 以上为源码与资源层移植；除静态构建外，尚未在 `TestClient` / `MinecraftServer` 完成实机玩法验收。
+> 以上为源码与资源层移植；实机验收结果见下方“当前状态与验证结果”。
 
-## 当前状态与已知限制
+## 当前状态与验证结果
 
 - `gradlew build --offline`（含静态资源、注册表与网络契约）通过。
 - `gradlew runGameTestServer --offline`：64/64 GameTest 通过。
-- 本次未启动客户端或专用服务端进行实机玩法验收；构建与 GameTest 通过不等同于游戏内表现通过。
-- 真实客户端的第三人称动作、护甲/背包外观、命中特效和音效仍未完成系统性的画面验收。
-- 多人环境下的远端动作、弹体、粒子、音效和延迟表现尚未完整验收。
+- `0.8.5-r1614-pure` 最终 JAR 已完成 `TestClient`（Forge 47.4.28 / Java 17）实机验收，
+  两端 SHA256 为 `29FFC5979D4C7E7EA7B1617FD3AACE69D8967210C47685790938FFE1B48A432E`：
+  - 完整主演示 PASS：38 次动画切换、专注状态与 8 次专注射击记录、翻滚 2 次、滑铲 1 次、
+    服务端 11 次真实出膛，日志无 tkgun Mixin/渲染异常。
+  - 装备站/背包页/腰射演示 PASS：`EquipmentModificationScreen` 与统一装备树实际打开；
+    真实装填 34 tick 后静止、移动腰射各出膛 1 发（共 2 发）。
+  - 猎矛炮台演示 PASS：炮台生成并开火（`fireSequence=2`）。
+  - 战旗演示 PASS：战旗生成并给予玩家吸收 / 力量各 175 tick。
+  - 启动日志确认 Forge 注册 11 个实体渲染器、1 个方块实体渲染器、23 个粒子工厂。
+- 0.8.5 客户端修复：ShoulderSurfing 5.x 事件钩子适配、Forge 渲染器/粒子前移注册、
+  原生 `MenuScreens.register`、GeckoLib/MCLib Molang 兼容表达式、生产 SRG 瞄准鼠标注入。
+- 仍未覆盖：真人手动键鼠操作手感、多人联机远端同步与延迟、专用服务器全玩法回归，
+  以及全部技能/弹种/背包发射器/灵魂锚的逐项人工画面验收；构建、GameTest 与自动演示
+  不等同于这些范围全部通过。
+- 详细证据与避坑记录见根目录 `Docs/MechanicianCombatForge-r1614移植与验收.md`、`Docs/Pitfalls.md`。
 - 已同步上游 r1614；1.20.1 与 1.21.1 的物品/数据/网络差异仍按平台适配处理（风弹与沉重核心兼容项见上）。
 - 不提供 Fabric 构建，也不提供 1.21.1 → 1.20.1 的世界转换。
 
@@ -126,7 +138,7 @@
 | 模组 | 用途 |
 | --- | --- |
 | Combat Roll 1.3.3+1.20.1 | 翻滚与闪避联动；需要 Cloth Config 11.1.136+ |
-| Shoulder Surfing Reloaded 4.21.0 | 越肩视角联动 |
+| Shoulder Surfing Reloaded 4.21.0 / 5.x | 越肩视角与相机联动（已适配 5.4.0 事件钩子） |
 
 不要同时安装上游 1.21.1 版本与本 Fork。
 

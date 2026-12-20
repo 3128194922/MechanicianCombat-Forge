@@ -1014,101 +1014,6 @@ public class TkGunClient implements ClientModInitializer {
 			ShoulderSurfBridge.registerHipFireCoupling();
 		}
 		TkGun.LOGGER.info("[mechaniciancombat] 蹲射/专注与下蹲共用原版 sneak 键");
-		// 弩矢弹丸的渲染器：什么都不画（飞行表现 = 服务端铺的曳光粒子）
-		net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(
-				com.mechaniciancombat.TkGunServer.BOLT_ENTITY,
-				com.mechaniciancombat.client.entity.BoltProjectileRenderer::new);
-		// 看得见的子弹（素材 粒子/bullet.png，3 帧循环，面朝相机）
-		net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(
-				com.mechaniciancombat.TkGunServer.BULLET_ENTITY,
-				com.mechaniciancombat.client.entity.BulletRenderer::new);
-		net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(
-				com.mechaniciancombat.TkGunServer.MOLTEN_TRIDENT_ENTITY,
-				com.mechaniciancombat.client.entity.MoltenTridentEntityRenderer::new);
-		net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(
-				com.mechaniciancombat.TkGunServer.MOLTEN_GOLEM,
-				com.mechaniciancombat.client.entity.MoltenGolemEntityRenderer::new);
-		net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(
-				com.mechaniciancombat.TkGunServer.FORTRESS_DROP_POD,
-				com.mechaniciancombat.client.entity.FortressDropPodEntityRenderer::new);
-		net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(
-				com.mechaniciancombat.TkGunServer.WAR_BANNER_ENTITY,
-				com.mechaniciancombat.client.entity.WarBannerEntityRenderer::new);
-		net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(
-				com.mechaniciancombat.TkGunServer.HUNTER_TURRET_ENTITY,
-				com.mechaniciancombat.client.entity.HunterTurretEntityRenderer::new);
-		net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(
-				com.mechaniciancombat.TkGunServer.HUNTER_SPEAR_RETURN_ENTITY,
-				com.mechaniciancombat.client.entity.HunterSpearReturnEntityRenderer::new);
-		net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(
-				com.mechaniciancombat.TkGunServer.STEEL_ARROW_IMPACT_ENTITY,
-				com.mechaniciancombat.client.entity.SteelArrowImpactEntityRenderer::new);
-		net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(
-				com.mechaniciancombat.TkGunServer.ARMOR_DRESSING_PERFORMER_ENTITY,
-				com.mechaniciancombat.client.entity
-						.ArmorDressingPerformerRenderer::new);
-		net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(
-				com.mechaniciancombat.TkGunServer.SOUL_ANCHOR_ENTITY,
-				com.mechaniciancombat.client.entity.SoulAnchorProjectileGeoRenderer::new);
-		if (!isNeoForgeRuntime()) {
-			net.fabricmc.fabric.api.client.rendering.v1.BlockEntityRendererRegistry.register(
-					com.mechaniciancombat.TkGunServer.ARMOR_DRESSING_STATION_BLOCK_ENTITY,
-					context -> new ArmorDressingStationRenderer());
-		}
-		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
-				.register(com.mechaniciancombat.TkGunParticles.HEAT_VENT, HeatVentParticle.Factory::new);
-		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
-				.register(com.mechaniciancombat.TkGunParticles.ENERGY_CONVERGE, EnergyParticle.MuzzleFactory::new);
-		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
-				.register(com.mechaniciancombat.TkGunParticles.EX_LAUNCH_CONVERGE,
-						ExLaunchConvergeParticle.Factory::new);
-		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
-				.register(com.mechaniciancombat.TkGunParticles.ENERGY_XPLO, EnergyParticle.HitFactory::new);
-		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
-				.register(com.mechaniciancombat.TkGunParticles.EXPLOSIVE_BOLT_IMPACT,
-						EnergyParticle.HitFactory::new);
-		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
-				.register(com.mechaniciancombat.TkGunParticles.MUZZLE_GLOW, MuzzleGlowParticle.Factory::new);
-		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
-				.register(com.mechaniciancombat.TkGunParticles.THRUSTER_GLOW, ThrusterGlowParticle.Factory::new);
-		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
-				.register(com.mechaniciancombat.TkGunParticles.CUTTING_EXPLO, EnergyParticle.CuttingFactory::new);
-		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
-				.register(com.mechaniciancombat.TkGunParticles.SONIC_BOOM, EnergyParticle.SonicBoomFactory::new);
-		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
-				.register(com.mechaniciancombat.TkGunParticles.GRAPESHOT_IMPACT, EnergyParticle.GrapeshotImpactFactory::new);
-		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
-				.register(com.mechaniciancombat.TkGunParticles.SLASH_HIT_1, EnergyParticle.SlashHitFactory::new);
-		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
-				.register(com.mechaniciancombat.TkGunParticles.SLASH_HIT_2, EnergyParticle.SlashHitFactory::new);
-		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
-				.register(com.mechaniciancombat.TkGunParticles.SLASH_HIT_3, EnergyParticle.SlashHitFactory::new);
-		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
-				.register(com.mechaniciancombat.TkGunParticles.ROSE_QUARTZ_IMPACT, EnergyParticle.RoseQuartzImpactFactory::new);
-		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
-				.register(com.mechaniciancombat.TkGunParticles.ROSE_QUARTZ_TRAIL, GlowingRoseTrailParticle.Factory::new);
-		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
-				.register(com.mechaniciancombat.TkGunParticles.THUNDER, ThunderParticle.Factory::new);
-		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
-				.register(com.mechaniciancombat.TkGunParticles.THUNDER_BIG,
-						ThunderBigParticle.Factory::new);
-		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
-				.register(com.mechaniciancombat.TkGunParticles.THUNDER_BIG_CHARGE,
-						ThunderBigChargeParticle.Factory::new);
-		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
-				.register(com.mechaniciancombat.TkGunParticles.FLASH, FlashParticle.Factory::new);
-		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
-				.register(com.mechaniciancombat.TkGunParticles.GOLEM_ENERGY_CONVERGE,
-						GolemEnergyParticle.Factory::new);
-		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
-				.register(com.mechaniciancombat.TkGunParticles.GOLEM_ENERGY_CONVERGE_2,
-						GolemEnergyParticle.Factory::new);
-		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
-				.register(com.mechaniciancombat.TkGunParticles.WAR_BANNER_SPARK,
-						WarBannerSparkParticle.Factory::new);
-		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
-				.register(com.mechaniciancombat.TkGunParticles.SKILL_SPARK,
-						SkillSparkParticle.Factory::new);
 		net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback.EVENT.register(
 				(context, tickCounter) -> ArmorIntegratedHud.render(context));
 		net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback.EVENT.register(
@@ -1307,6 +1212,107 @@ public class TkGunClient implements ClientModInitializer {
 		ClientTickEvents.END_CLIENT_TICK.register(
 				client -> MeleeImpactClientState.tick());
 		TkGun.LOGGER.info("[mechaniciancombat] 客户端就绪: GeckoLib 玩家动画 rig");
+	}
+
+	public static void registerRendererRegistries() {
+		// 弩矢弹丸的渲染器：什么都不画（飞行表现 = 服务端铺的曳光粒子）
+		net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(
+				com.mechaniciancombat.TkGunServer.BOLT_ENTITY,
+				com.mechaniciancombat.client.entity.BoltProjectileRenderer::new);
+		// 看得见的子弹（素材 粒子/bullet.png，3 帧循环，面朝相机）
+		net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(
+				com.mechaniciancombat.TkGunServer.BULLET_ENTITY,
+				com.mechaniciancombat.client.entity.BulletRenderer::new);
+		net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(
+				com.mechaniciancombat.TkGunServer.MOLTEN_TRIDENT_ENTITY,
+				com.mechaniciancombat.client.entity.MoltenTridentEntityRenderer::new);
+		net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(
+				com.mechaniciancombat.TkGunServer.MOLTEN_GOLEM,
+				com.mechaniciancombat.client.entity.MoltenGolemEntityRenderer::new);
+		net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(
+				com.mechaniciancombat.TkGunServer.FORTRESS_DROP_POD,
+				com.mechaniciancombat.client.entity.FortressDropPodEntityRenderer::new);
+		net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(
+				com.mechaniciancombat.TkGunServer.WAR_BANNER_ENTITY,
+				com.mechaniciancombat.client.entity.WarBannerEntityRenderer::new);
+		net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(
+				com.mechaniciancombat.TkGunServer.HUNTER_TURRET_ENTITY,
+				com.mechaniciancombat.client.entity.HunterTurretEntityRenderer::new);
+		net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(
+				com.mechaniciancombat.TkGunServer.HUNTER_SPEAR_RETURN_ENTITY,
+				com.mechaniciancombat.client.entity.HunterSpearReturnEntityRenderer::new);
+		net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(
+				com.mechaniciancombat.TkGunServer.STEEL_ARROW_IMPACT_ENTITY,
+				com.mechaniciancombat.client.entity.SteelArrowImpactEntityRenderer::new);
+		net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(
+				com.mechaniciancombat.TkGunServer.ARMOR_DRESSING_PERFORMER_ENTITY,
+				com.mechaniciancombat.client.entity
+						.ArmorDressingPerformerRenderer::new);
+		net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(
+				com.mechaniciancombat.TkGunServer.SOUL_ANCHOR_ENTITY,
+				com.mechaniciancombat.client.entity.SoulAnchorProjectileGeoRenderer::new);
+		if (!isNeoForgeRuntime()) {
+			net.fabricmc.fabric.api.client.rendering.v1.BlockEntityRendererRegistry.register(
+					com.mechaniciancombat.TkGunServer.ARMOR_DRESSING_STATION_BLOCK_ENTITY,
+					context -> new ArmorDressingStationRenderer());
+		}
+	}
+
+	public static void registerParticleFactories() {
+		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
+				.register(com.mechaniciancombat.TkGunParticles.HEAT_VENT, HeatVentParticle.Factory::new);
+		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
+				.register(com.mechaniciancombat.TkGunParticles.ENERGY_CONVERGE, EnergyParticle.MuzzleFactory::new);
+		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
+				.register(com.mechaniciancombat.TkGunParticles.EX_LAUNCH_CONVERGE,
+						ExLaunchConvergeParticle.Factory::new);
+		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
+				.register(com.mechaniciancombat.TkGunParticles.ENERGY_XPLO, EnergyParticle.HitFactory::new);
+		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
+				.register(com.mechaniciancombat.TkGunParticles.EXPLOSIVE_BOLT_IMPACT,
+						EnergyParticle.HitFactory::new);
+		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
+				.register(com.mechaniciancombat.TkGunParticles.MUZZLE_GLOW, MuzzleGlowParticle.Factory::new);
+		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
+				.register(com.mechaniciancombat.TkGunParticles.THRUSTER_GLOW, ThrusterGlowParticle.Factory::new);
+		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
+				.register(com.mechaniciancombat.TkGunParticles.CUTTING_EXPLO, EnergyParticle.CuttingFactory::new);
+		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
+				.register(com.mechaniciancombat.TkGunParticles.SONIC_BOOM, EnergyParticle.SonicBoomFactory::new);
+		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
+				.register(com.mechaniciancombat.TkGunParticles.GRAPESHOT_IMPACT, EnergyParticle.GrapeshotImpactFactory::new);
+		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
+				.register(com.mechaniciancombat.TkGunParticles.SLASH_HIT_1, EnergyParticle.SlashHitFactory::new);
+		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
+				.register(com.mechaniciancombat.TkGunParticles.SLASH_HIT_2, EnergyParticle.SlashHitFactory::new);
+		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
+				.register(com.mechaniciancombat.TkGunParticles.SLASH_HIT_3, EnergyParticle.SlashHitFactory::new);
+		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
+				.register(com.mechaniciancombat.TkGunParticles.ROSE_QUARTZ_IMPACT, EnergyParticle.RoseQuartzImpactFactory::new);
+		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
+				.register(com.mechaniciancombat.TkGunParticles.ROSE_QUARTZ_TRAIL, GlowingRoseTrailParticle.Factory::new);
+		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
+				.register(com.mechaniciancombat.TkGunParticles.THUNDER, ThunderParticle.Factory::new);
+		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
+				.register(com.mechaniciancombat.TkGunParticles.THUNDER_BIG,
+						ThunderBigParticle.Factory::new);
+		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
+				.register(com.mechaniciancombat.TkGunParticles.THUNDER_BIG_CHARGE,
+						ThunderBigChargeParticle.Factory::new);
+		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
+				.register(com.mechaniciancombat.TkGunParticles.FLASH, FlashParticle.Factory::new);
+		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
+				.register(com.mechaniciancombat.TkGunParticles.GOLEM_ENERGY_CONVERGE,
+						GolemEnergyParticle.Factory::new);
+		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
+				.register(com.mechaniciancombat.TkGunParticles.GOLEM_ENERGY_CONVERGE_2,
+						GolemEnergyParticle.Factory::new);
+		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
+				.register(com.mechaniciancombat.TkGunParticles.WAR_BANNER_SPARK,
+						WarBannerSparkParticle.Factory::new);
+		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
+				.register(com.mechaniciancombat.TkGunParticles.SKILL_SPARK,
+						SkillSparkParticle.Factory::new);
 	}
 
 	/**

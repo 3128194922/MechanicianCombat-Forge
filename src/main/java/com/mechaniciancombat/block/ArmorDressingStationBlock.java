@@ -159,15 +159,18 @@ public final class ArmorDressingStationBlock extends SmithingTableBlock
 				instanceof ArmorDressingStationBlock)
 				|| player.distanceToSqr(pos.getX() + 0.5D, pos.getY() + 0.5D,
 						pos.getZ() + 0.5D) > 64.0D) {
+			debugOpenPage(player, pos, "block-or-distance");
 			return;
 		}
 		if (!(player.level().getBlockEntity(pos)
 				instanceof ArmorDressingStationBlockEntity station)
 				|| station.phase()
 						!= ArmorDressingStationBlockEntity.Phase.ACTIVE) {
+			debugOpenPage(player, pos, "phase");
 			return;
 		}
 		if (!ArmorDressingStationService.isMounted(player)) {
+			debugOpenPage(player, pos, "not-mounted");
 			return;
 		}
 		player.closeContainer();
@@ -181,6 +184,21 @@ public final class ArmorDressingStationBlock extends SmithingTableBlock
 						Component.translatable(
 								"screen.mechaniciancombat.equipment_tree")),
 				buffer -> buffer.writeBlockPos(screenPos));
+		debugOpenPage(player, pos, "sent:" + player.containerMenu.getClass().getSimpleName());
+	}
+
+	private static void debugOpenPage(ServerPlayer player, BlockPos pos,
+			String detail) {
+		if (System.getProperty("tkgun.demo") != null) {
+			com.mechaniciancombat.TkGun.LOGGER.info(
+					"[tkgun-tables-demo] openPage detail={} distanceSq={} phase={}",
+					detail,
+					player.distanceToSqr(pos.getX() + 0.5D, pos.getY() + 0.5D,
+							pos.getZ() + 0.5D),
+					player.level().getBlockEntity(pos)
+							instanceof ArmorDressingStationBlockEntity station
+									? station.phase() : "none");
+		}
 	}
 
 	public static float displayYaw(BlockState state) {

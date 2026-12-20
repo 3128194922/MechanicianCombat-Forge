@@ -1,6 +1,7 @@
 package com.mechaniciancombat.client;
 
 import com.mechaniciancombat.TkGun;
+import com.mechaniciancombat.TkGunServer;
 import com.mechaniciancombat.client.ClientNetwork;
 import com.mechaniciancombat.net.GunReloadPayload;
 import com.mechaniciancombat.net.GunRollPayload;
@@ -68,7 +69,7 @@ public final class GunDebugHarness {
 	}
 
 	/**
-	 * 单机验收：把 `DEMO_GUN` 指定的枪 + 弹药塞进快捷栏 0/1，并让客户端真的选中它。
+	 * 单机验收：把 `DEMO_GUN` 指定的重炮放进副手、弹药放进快捷栏 1，并激活副手重炮姿态。
 	 *
 	 * <p>成功才置 `demoKitGranted`，失败（例如服务器还没起来）下一 tick 会重试。
 	 */
@@ -78,12 +79,24 @@ public final class GunDebugHarness {
 			return;
 		}
 		String name = client.player.getGameProfile().getName();
+		java.util.UUID playerId = client.player.getUUID();
 		server.execute(() -> {
 			try {
 				var source = server.createCommandSourceStack();
 				int granted = server.getCommands().performPrefixedCommand(source,
-						"tkgun kit " + name + " " + DEMO_GUN);
-				TkGun.LOGGER.info("[tkgun-demo] /tkgun kit {} 结果={} player={}", DEMO_GUN, granted, name);
+						"item replace entity " + name + " weapon.offhand with tkgun:" + DEMO_GUN);
+				granted += server.getCommands().performPrefixedCommand(source,
+						"item replace entity " + name + " hotbar.0 with minecraft:air");
+				granted += server.getCommands().performPrefixedCommand(source,
+						"item replace entity " + name + " hotbar.1 with tkgun:bolt 64");
+				var serverPlayer = server.getPlayerList().getPlayer(playerId);
+				if (serverPlayer != null && granted > 0) {
+					fillDemoGunAmmo(serverPlayer);
+					TkGunServer.activateOffhandHeavyGun(serverPlayer);
+				}
+				TkGun.LOGGER.info("[tkgun-demo] grant gun={} result={} player={} holding={}",
+						DEMO_GUN, granted, name,
+						serverPlayer != null && TkGun.holdingGun(serverPlayer));
 				if (granted > 0) {
 					demoKitGranted = true;
 				}
@@ -91,6 +104,23 @@ public final class GunDebugHarness {
 				TkGun.LOGGER.warn("[tkgun-demo] /tkgun kit 抛异常", error);
 			}
 		});
+	}
+
+	private static void fillDemoGunAmmo(
+			net.minecraft.server.level.ServerPlayer player) {
+		net.minecraft.world.item.ItemStack gun = player.getOffhandItem();
+		if (!TkGun.isHeavyCannon(gun)) {
+			return;
+		}
+		var items = net.minecraft.core.NonNullList.withSize(
+				com.mechaniciancombat.item.GunAmmoData.SIZE,
+				net.minecraft.world.item.ItemStack.EMPTY);
+		items.set(0, new net.minecraft.world.item.ItemStack(
+				TkGunServer.BOLT, 64));
+		com.mechaniciancombat.item.GunAmmoData.save(gun, items, 0,
+				player.level().registryAccess());
+		player.getInventory().setChanged();
+		player.containerMenu.broadcastChanges();
 	}
 
 	/** 通过 `/tkgun fire` 让服务端真的开一枪（与玩家扣扳机同一个 `tryFire` 入口）。 */
@@ -226,14 +256,15 @@ public final class GunDebugHarness {
 		if (bannerDemoTick == 1 && client.getSingleplayerServer() != null) {
 			var server = client.getSingleplayerServer();
 			var pos = client.player.blockPosition().offset(3, 0, 0);
-			String uuid = client.player.getUUID().toString();
+			String ownerTag = net.minecraft.nbt.NbtUtils.createUUID(
+					client.player.getUUID()).toString();
 			server.execute(() -> {
 				var source = server.createCommandSourceStack();
 				// 世界持久化：先清掉旧战旗，避免冷却/数量干扰。
 				server.getCommands().performPrefixedCommand(source, "kill @e[type=tkgun:war_banner]");
 				server.getCommands().performPrefixedCommand(source,
 						"summon tkgun:war_banner " + pos.getX() + " " + pos.getY() + " " + pos.getZ()
-								+ " {Owner:[" + uuid + "]}");
+								+ " {Owner:" + ownerTag + "}");
 				TkGun.LOGGER.info("[tkgun-banner-demo] 已召唤战旗 {}", pos);
 			});
 		}
@@ -252,9 +283,11 @@ public final class GunDebugHarness {
 	}
 	private static net.minecraft.core.BlockPos armorTablePos;
 	private static net.minecraft.core.BlockPos backpackTablePos;
+	private static int tablesStage;
+	private static int tablesNextTick;
 
 	/**
-	 * 两个改装台界面的实机验收：放方块 → 右键打开 → 截图。
+	 * 着装站与统一装备树界面的实机验收：放方块 → 着装 → 打开技能树 → 截图。
 	 *
 	 * <p>方块交互不能用 `KeyMapping.setDown` 模拟（原版走 `consumeClick` 的按下边沿），
 	 * 这里直接 `gameMode.useItemOn(...)`，与玩家真的右键方块是同一条 C2S 链路。
@@ -267,7 +300,6 @@ public final class GunDebugHarness {
 			armorTablePos = base.offset(2, 0, 0);
 			backpackTablePos = base.offset(-2, 0, 0);
 			net.minecraft.core.BlockPos armor = armorTablePos;
-			net.minecraft.core.BlockPos backpack = backpackTablePos;
 			server.execute(() -> {
 				var source = server.createCommandSourceStack();
 				String name = client.player.getGameProfile().getName();
@@ -280,19 +312,22 @@ public final class GunDebugHarness {
 				server.getCommands().performPrefixedCommand(source,
 						"setblock " + armor.getX() + " " + armor.getY() + " " + armor.getZ()
 								+ " tkgun:armor_dressing_station");
-				server.getCommands().performPrefixedCommand(source,
-						"setblock " + backpack.getX() + " " + backpack.getY() + " " + backpack.getZ()
-								+ " tkgun:armor_dressing_station");
-				TkGun.LOGGER.info("[tkgun-tables-demo] 已放置两个着装台");
+				TkGun.LOGGER.info("[tkgun-tables-demo] placed armor dressing station");
 			});
+			TkGun.LOGGER.info(
+					"[tkgun-tables-demo] client menu type={} registry={} screenFactory={}",
+					com.mechaniciancombat.screen.EquipmentModificationScreenHandler.TYPE,
+					net.minecraft.core.registries.BuiltInRegistries.MENU.getKey(
+							com.mechaniciancombat.screen.EquipmentModificationScreenHandler.TYPE),
+					net.minecraft.client.gui.screens.MenuScreens.getScreenFactory(
+							com.mechaniciancombat.screen.EquipmentModificationScreenHandler.TYPE,
+							client, 0, net.minecraft.network.chat.Component.empty()).isPresent());
+			tablesStage = 0;
 		}
-		if (tablesDemoTick == 20 && armorTablePos != null) {
+		if (tablesDemoTick == 20 && tablesStage == 0 && armorTablePos != null) {
 			useBlockServer(client, armorTablePos);
-		}
-		if (tablesDemoTick == 40) {
-			TkGun.LOGGER.info("[tkgun-tables-demo] 盔甲改装台 screen={}",
-					client.screen == null ? "null" : client.screen.getClass().getSimpleName());
-			shot(client, "tkgun_armor_table.png");
+			tablesStage = 1;
+			tablesNextTick = tablesDemoTick + 50;
 		}
 		if (tablesDemoTick == 45 && client.options.getCameraType().isFirstPerson()) {
 			client.options.setCameraType(
@@ -301,74 +336,147 @@ public final class GunDebugHarness {
 		if (tablesDemoTick == 50) {
 			shot(client, "tkgun_dressing_thirdperson.png");
 		}
-		if (tablesDemoTick == 60 && client.screen != null) {
-			client.screen.onClose();
-		}
-		if (tablesDemoTick == 80 && backpackTablePos != null) {
-			useBlockServer(client, armorTablePos);
-		}
-		if (tablesDemoTick == 100) {
-			TkGun.LOGGER.info("[tkgun-tables-demo] 背包改装台 screen={}",
-					client.screen == null ? "null" : client.screen.getClass().getSimpleName());
-			shot(client, "tkgun_backpack_table.png");
-		}
-		if (tablesDemoTick == 120 && client.screen != null) {
-			client.screen.onClose();
-		}
-		if (tablesDemoTick == 140 && armorTablePos != null) {
-			prepareBackpackServer(client);
-			openStationPageServer(client, armorTablePos, 1);
-		}
-		if (tablesDemoTick == 160) {
-			TkGun.LOGGER.info("[tkgun-tables-demo] 背包页 screen={}",
-					client.screen == null ? "null" : client.screen.getClass().getSimpleName());
-			if (client.player != null
-					&& client.player.containerMenu
-							instanceof com.mechaniciancombat.screen.BackpackModificationTableScreenHandler menu) {
-				TkGun.LOGGER.info("[tkgun-tables-demo] 背包槽 item={}",
-						menu.getSlot(0).getItem().getItem());
+		switch (tablesStage) {
+			case 1 -> {
+				if (client.screen instanceof com.mechaniciancombat.client.screen.EquipmentModificationScreen) {
+					TkGun.LOGGER.info("[tkgun-tables-demo] station screen={}",
+							client.screen.getClass().getSimpleName());
+					shot(client, "tkgun_armor_table.png");
+					tablesStage = 2;
+					tablesNextTick = tablesDemoTick + 20;
+				} else if (tablesDemoTick >= tablesNextTick && client.screen == null
+						&& armorTablePos != null) {
+					useBlockServer(client, armorTablePos);
+					tablesNextTick = tablesDemoTick + 10;
+				}
 			}
-			shot(client, "tkgun_backpack_page.png");
-		}
-		if (tablesDemoTick == 200) {
-			TkGun.LOGGER.info("[tkgun-tables-demo] 卸除后 fullSet={}",
-					client.player != null
-							&& com.mechaniciancombat.item.MechanicianUndersuitItem
-									.isWearingFullSet(client.player));
-		}
-		if (tablesDemoTick == 160 && armorTablePos != null) {
-			unequipServer(client, armorTablePos);
-		}
-		if (tablesDemoTick == 155) {
-			shot(client, "tkgun_helmet_player.png");
-		}
-		if (tablesDemoTick == 170) {
-			dismountServer(client);
-		}
-		if (tablesDemoTick == 175 && client.screen != null) {
-			client.screen.onClose();
-		}
-		if (tablesDemoTick == 180) {
-			shot(client, "tkgun_equipped_player.png");
-		}
-		if (tablesDemoTick == 210 && armorTablePos != null) {
-			viewStationOutside(client, armorTablePos);
-		}
-		if (tablesDemoTick == 230) {
-			shot(client, "tkgun_station_outside.png");
-		}
-		if (tablesDemoTick == 240) {
-			hipFireServer(client, false);
-		}
-		if (tablesDemoTick == 250) {
-			hipFireServer(client, true);
-		}
-		if (tablesDemoTick == 260 && client.options.getCameraType().isFirstPerson()) {
-			client.options.setCameraType(
-					net.minecraft.client.CameraType.THIRD_PERSON_BACK);
-		}
-		if (tablesDemoTick == 280) {
-			shot(client, "tkgun_hipfire_reticle.png");
+			case 2 -> {
+				if (tablesDemoTick >= tablesNextTick) {
+					if (client.screen != null) {
+						client.screen.onClose();
+					}
+					TkGun.LOGGER.info("[tkgun-tables-demo] fullSet={}",
+							client.player != null
+									&& com.mechaniciancombat.item.MechanicianUndersuitItem
+											.isWearingFullSet(client.player));
+					prepareBackpackServer(client);
+					tablesStage = 3;
+					tablesNextTick = tablesDemoTick + 15;
+				}
+			}
+			case 3 -> {
+				if (client.screen instanceof com.mechaniciancombat.client.screen.EquipmentModificationScreen) {
+					TkGun.LOGGER.info("[tkgun-tables-demo] backpack screen={}",
+							client.screen.getClass().getSimpleName());
+					if (client.player != null && client.player.containerMenu
+							instanceof com.mechaniciancombat.screen.EquipmentModificationScreenHandler) {
+						TkGun.LOGGER.info(
+								"[tkgun-tables-demo] container=EquipmentModificationScreenHandler");
+					}
+					shot(client, "tkgun_backpack_page.png");
+					tablesStage = 4;
+					tablesNextTick = tablesDemoTick + 20;
+				} else if (tablesDemoTick >= tablesNextTick && client.screen == null
+						&& armorTablePos != null) {
+					openStationPageServer(client, armorTablePos, 1);
+					tablesNextTick = tablesDemoTick + 10;
+				}
+			}
+			case 4 -> {
+				if (tablesDemoTick >= tablesNextTick) {
+					if (client.screen != null) {
+						client.screen.onClose();
+					}
+					shot(client, "tkgun_equipped_player.png");
+					shot(client, "tkgun_helmet_player.png");
+					if (armorTablePos != null) {
+						unequipServer(client, armorTablePos);
+					}
+					tablesStage = 5;
+					tablesNextTick = tablesDemoTick + 25;
+				}
+			}
+			case 5 -> {
+				if (tablesDemoTick >= tablesNextTick) {
+					TkGun.LOGGER.info("[tkgun-tables-demo] unequipped fullSet={}",
+							client.player != null
+									&& com.mechaniciancombat.item.MechanicianUndersuitItem
+											.isWearingFullSet(client.player));
+					dismountServer(client);
+					if (armorTablePos != null) {
+						viewStationOutside(client, armorTablePos);
+					}
+					tablesStage = 6;
+					tablesNextTick = tablesDemoTick + 20;
+				}
+			}
+			case 6 -> {
+				if (tablesDemoTick >= tablesNextTick) {
+					shot(client, "tkgun_station_outside.png");
+					armHipFireServer(client);
+					tablesStage = 7;
+					tablesNextTick = tablesDemoTick + 10;
+				}
+			}
+			case 7 -> {
+				if (tablesDemoTick >= tablesNextTick && client.player != null
+						&& TkGun.isHeavyGunActive(client.player)
+						&& TkGun.isHeavyCannon(client.player.getOffhandItem())) {
+					ClientNetwork.send(new GunReloadPayload());
+					TkGun.LOGGER.info(
+							"[tkgun-hipfire-demo] reload requested ring={}",
+							com.mechaniciancombat.item.GunAmmoData.countAmmo(
+									client.player, "tkgun:bolt"));
+					tablesStage = 8;
+					tablesNextTick = tablesDemoTick + 45;
+				}
+			}
+			case 8 -> {
+				if (tablesDemoTick >= tablesNextTick) {
+					useOffhandGunClient(client);
+					tablesStage = 9;
+					tablesNextTick = tablesDemoTick + 15;
+				}
+			}
+			case 9 -> {
+				if (tablesDemoTick >= tablesNextTick) {
+					hipFireServer(client, false);
+					tablesStage = 10;
+					tablesNextTick = tablesDemoTick + 30;
+				}
+			}
+			case 10 -> {
+				if (tablesDemoTick >= tablesNextTick) {
+					hipFireServer(client, true);
+					tablesStage = 11;
+					tablesNextTick = tablesDemoTick + 25;
+				}
+			}
+			case 11 -> {
+				if (tablesDemoTick >= tablesNextTick) {
+					TkGun.LOGGER.info(
+							"[tkgun-hipfire-demo] screenshot using={} aiming={} camera={}",
+							client.player.isUsingItem(),
+							GunCamera.aiming(client),
+							client.options.getCameraType());
+					shot(client, "tkgun_hipfire_reticle.png");
+					client.options.keyUse.setDown(false);
+					tablesStage = 12;
+					tablesNextTick = tablesDemoTick + 5;
+				}
+			}
+			case 12 -> {
+				if (tablesDemoTick >= tablesNextTick) {
+					TkGun.LOGGER.info(
+							"[tkgun-hipfire-demo] released using={} aiming={}",
+							client.player.isUsingItem(),
+							GunCamera.aiming(client));
+					tablesStage = 13;
+					TkGun.LOGGER.info("[tkgun-tables-demo] demo complete");
+				}
+			}
+			default -> {
+			}
 		}
 	}
 
@@ -400,8 +508,15 @@ public final class GunDebugHarness {
 			var hit = new net.minecraft.world.phys.BlockHitResult(
 					net.minecraft.world.phys.Vec3.atCenterOf(pos),
 					net.minecraft.core.Direction.UP, pos, false);
-			state.use(level, player,
+			var result = state.use(level, player,
 					net.minecraft.world.InteractionHand.MAIN_HAND, hit);
+			TkGun.LOGGER.info(
+					"[tkgun-tables-demo] block-use result={} mounted={} phase={}",
+					result,
+					com.mechaniciancombat.block.ArmorDressingStationService.isMounted(player),
+					level.getBlockEntity(pos)
+							instanceof com.mechaniciancombat.block.ArmorDressingStationBlockEntity station
+									? station.phase() : "none");
 		});
 	}
 
@@ -414,6 +529,13 @@ public final class GunDebugHarness {
 			var player = client.getSingleplayerServer().getPlayerList()
 					.getPlayer(client.player.getUUID());
 			if (player != null) {
+				var station = player.serverLevel().getBlockEntity(pos);
+				TkGun.LOGGER.info(
+						"[tkgun-tables-demo] open-page check mounted={} phase={} page={}",
+						com.mechaniciancombat.block.ArmorDressingStationService.isMounted(player),
+						station instanceof com.mechaniciancombat.block.ArmorDressingStationBlockEntity s
+								? s.phase() : "none",
+						page);
 				com.mechaniciancombat.block.ArmorDressingStationBlock
 						.openPage(player, pos, page);
 			}
@@ -477,6 +599,56 @@ public final class GunDebugHarness {
 		});
 	}
 
+	private static void armHipFireServer(Minecraft client) {
+		if (client.getSingleplayerServer() == null || client.player == null) {
+			return;
+		}
+		client.getSingleplayerServer().execute(() -> {
+			var player = client.getSingleplayerServer().getPlayerList()
+					.getPlayer(client.player.getUUID());
+			if (player == null) {
+				return;
+			}
+			var source = client.getSingleplayerServer().createCommandSourceStack();
+			String name = player.getGameProfile().getName();
+			int granted = client.getSingleplayerServer().getCommands()
+					.performPrefixedCommand(source,
+							"item replace entity " + name
+									+ " weapon.offhand with tkgun:bowgun");
+			granted += client.getSingleplayerServer().getCommands()
+					.performPrefixedCommand(source,
+							"item replace entity " + name + " hotbar.0 with minecraft:air");
+			player.getInventory().selected = 0;
+			player.containerMenu.broadcastChanges();
+			if (granted > 0) {
+				fillDemoGunAmmo(player);
+				TkGunServer.activateOffhandHeavyGun(player);
+			}
+			TkGun.LOGGER.info(
+					"[tkgun-hipfire-demo] armed result={} holding={} offhand={} main={} ring={}",
+					granted, TkGun.holdingGun(player),
+					player.getOffhandItem().getItem(),
+					player.getMainHandItem().getItem(),
+					com.mechaniciancombat.item.GunAmmoData.countAmmo(
+							player, "tkgun:bolt"));
+		});
+	}
+
+	private static void useOffhandGunClient(Minecraft client) {
+		if (client.player == null || client.gameMode == null) {
+			return;
+		}
+		client.options.keyUse.setDown(true);
+		var result = client.gameMode.useItem(client.player,
+				net.minecraft.world.InteractionHand.OFF_HAND);
+		TkGun.LOGGER.info(
+				"[tkgun-hipfire-demo] aim request result={} using={} active={} allowed={} camera={}",
+				result, client.player.isUsingItem(),
+				TkGun.isHeavyGunActive(client.player),
+				GunCamera.aimAllowed(client),
+				client.options.getCameraType());
+	}
+
 	private static void hipFireServer(Minecraft client, boolean moving) {
 		if (client.getSingleplayerServer() == null || client.player == null) {
 			return;
@@ -487,31 +659,20 @@ public final class GunDebugHarness {
 			if (player == null) {
 				return;
 			}
-			client.getSingleplayerServer().getCommands().performPrefixedCommand(
-					client.getSingleplayerServer().createCommandSourceStack(),
-					"tkgun kit " + player.getGameProfile().getName() + " bowgun");
 			if (moving) {
 				player.setDeltaMovement(0.18D, 0.0D, 0.0D);
 				player.hurtMarked = true;
 			}
-			long before = com.mechaniciancombat.TkGunServer.state(player).shotSeq;
 			var hipState = com.mechaniciancombat.TkGunServer.state(player);
-			hipState.mag = 0;
-			hipState.magLoaded = true;
-			hipState.lastHeldGun =
-					com.mechaniciancombat.item.GunAmmoData.heldGun(player);
-			hipState.lastShotAt = 0L;
-			hipState.shotCycleAt = 0L;
-			hipState.boltAt = 0L;
-			hipState.reloadUntil = 0L;
-			hipState.lastFireTick = -1L;
-			hipState.overheatUntil = 0L;
-			hipState.shotAnimating = false;
+			long before = hipState.shotSeq;
 			long now = player.level().getGameTime();
 			TkGun.LOGGER.info(
-					"[tkgun-hipfire-demo] pre holding={} main={} now={} lastShotAt={} reloadUntil={} cycleAt={} mag={} lastFireTick={} overheatUntil={} animating={} deployed={}",
+					"[tkgun-hipfire-demo] pre holding={} main={} offhand={} using={} now={} lastShotAt={} reloadUntil={} cycleAt={} mag={} lastFireTick={} overheatUntil={} animating={} deployed={}",
 					TkGun.holdingGun(player),
-					player.getMainHandItem().getItem(), now,
+					player.getMainHandItem().getItem(),
+					player.getOffhandItem().getItem(),
+					player.isUsingItem(),
+					now,
 					com.mechaniciancombat.TkGunServer.state(player).lastShotAt,
 					com.mechaniciancombat.TkGunServer.state(player).reloadUntil,
 					com.mechaniciancombat.TkGunServer.state(player).shotCycleAt,
@@ -561,7 +722,7 @@ public final class GunDebugHarness {
 				server.getCommands().performPrefixedCommand(source,
 						"kill @e[type=tkgun:hunter_turret]");
 				server.getCommands().performPrefixedCommand(source,
-						"item replace entity " + name + " hotbar.0 with tkgun:hunter_spear");
+						"item replace entity " + name + " hotbar.0 with tkgun:mechanician_hunter_spear");
 				server.getCommands().performPrefixedCommand(source,
 						"item replace entity " + name + " hotbar.1 with tkgun:bolt 64");
 				server.getCommands().performPrefixedCommand(source, "clear " + name + " minecraft:dirt");
@@ -826,13 +987,13 @@ public final class GunDebugHarness {
 		if (BACKPACK_DEMO && tick == 230) client.player.getInventory().selected = 0;
 		if (tick == 5) {
 			client.player.getInventory().selected = 0;
-			client.options.keyHotbarSlots[0].setDown(true);   // 让**服务端**也知道切到了槽 0
+			if (client.getConnection() != null) {
+				client.getConnection().send(new net.minecraft.network.protocol.game
+						.ServerboundSetCarriedItemPacket(0));
+			}
 			// 抬头看天：不然右键会被准星指着的方块吃掉（村庄里到处是交互方块），
 			// 物品 use 根本不会触发，看起来像"举枪没反应"。
 			client.player.setXRot(-55.0F);
-		}
-		if (tick == 8) {
-			client.options.keyHotbarSlots[0].setDown(false);
 		}
 		// 背包界面（检查物品在 GUI 里长什么样）+ 定时截图
 		if (tick == 26) {
@@ -841,7 +1002,7 @@ public final class GunDebugHarness {
 		// 把鼠标挪到快捷栏第 1 格的破垒重炮上 —— 这样工具提示会弹出来（LegendaryTooltips 的
 		// 3D 模型预览就挂在提示框左上角，用户 2026-10-14 说的"左边预览的模型"就是它）。
 		if (tick == 28 || tick == 30) {
-			hoverSlot(client, 36);
+			hoverSlot(client, 45);
 		}
 		if (tick == 32) {
 			shot(client, "tkgun_gui_inventory.png");
@@ -1113,6 +1274,7 @@ public final class GunDebugHarness {
 				remoteEnabled = false;
 			}
 			TkGun.LOGGER.info("[tkgun-demo] 脚本结束，已把自动按键全部松开（控制权还给玩家）");
+			TkGun.LOGGER.info("[tkgun-demo] script complete");
 		}
 		// 连点（同一段里左键连按三下）= 验证"排队不覆盖"，已经并进上面的 attack 脚本
 		if (tick == 340) {
@@ -1546,8 +1708,10 @@ public final class GunDebugHarness {
 	// （2026-10-14 实测："悬停槽 36 失败: java.lang.NoSuchFieldException: x"）。
 	// 名字来自 `moddev\tools\yarn-1.21.1.tiny`：Mouse.x=field_1795, y=field_1794,
 	// HandledScreen.x=field_2776, y=field_2800。两个名字都试，开发/线上都能跑。
-	private static final String[][] INT_ALIASES = {{"x", "field_2776"}, {"y", "field_2800"}};
-	private static final String[][] DOUBLE_ALIASES = {{"x", "field_1795"}, {"y", "field_1794"}};
+	private static final String[][] INT_ALIASES = {
+			{"x", "f_97735_", "field_2776"}, {"y", "f_97736_", "field_2800"}};
+	private static final String[][] DOUBLE_ALIASES = {
+			{"x", "f_91507_", "field_1795"}, {"y", "f_91508_", "field_1794"}};
 
 	private static Field field(Object o, String name, String[][] aliases) throws Exception {
 		String[] names = {name};

@@ -20423,17 +20423,17 @@
           "rotation": {
             "0.0": [
               10,
-              "math.min(0, -(query.head_y_rotation - 90) / 6)",
+              "math.min(0, (90 - query.head_y_rotation) / 6)",
               0
             ],
             "0.0417": [
               2.5,
-              "math.min(0, -(query.head_y_rotation - 90) / 6)",
+              "math.min(0, (90 - query.head_y_rotation) / 6)",
               0
             ],
             "0.1667": [
               10,
-              "math.min(0, -(query.head_y_rotation - 90) / 6)",
+              "math.min(0, (90 - query.head_y_rotation) / 6)",
               0
             ]
           },
@@ -24809,17 +24809,17 @@
           "rotation": {
             "0.0": [
               10,
-              "math.min(0, -(query.head_y_rotation - 90) / 6)",
+              "math.min(0, (90 - query.head_y_rotation) / 6)",
               0
             ],
             "0.0417": [
               2.5,
-              "math.min(0, -(query.head_y_rotation - 90) / 6)",
+              "math.min(0, (90 - query.head_y_rotation) / 6)",
               0
             ],
             "0.1667": [
               10,
-              "math.min(0, -(query.head_y_rotation - 90) / 6)",
+              "math.min(0, (90 - query.head_y_rotation) / 6)",
               0
             ]
           },
@@ -25874,17 +25874,17 @@
           "rotation": {
             "0.0": [
               10,
-              "math.min(0, -(query.head_y_rotation - 90) / 6)",
+              "math.min(0, (90 - query.head_y_rotation) / 6)",
               0
             ],
             "0.0417": [
               2.5,
-              "math.min(0, -(query.head_y_rotation - 90) / 6)",
+              "math.min(0, (90 - query.head_y_rotation) / 6)",
               0
             ],
             "0.1667": [
               10,
-              "math.min(0, -(query.head_y_rotation - 90) / 6)",
+              "math.min(0, (90 - query.head_y_rotation) / 6)",
               0
             ]
           },
@@ -26954,17 +26954,17 @@
           "rotation": {
             "0.0": [
               10,
-              "math.min(0, -(query.head_y_rotation - 90) / 6)",
+              "math.min(0, (90 - query.head_y_rotation) / 6)",
               0
             ],
             "0.0417": [
               2.5,
-              "math.min(0, -(query.head_y_rotation - 90) / 6)",
+              "math.min(0, (90 - query.head_y_rotation) / 6)",
               0
             ],
             "0.1667": [
               10,
-              "math.min(0, -(query.head_y_rotation - 90) / 6)",
+              "math.min(0, (90 - query.head_y_rotation) / 6)",
               0
             ]
           },
@@ -28033,17 +28033,17 @@
           "rotation": {
             "0.0": [
               10,
-              "math.min(0, -(query.head_y_rotation - 90) / 6)",
+              "math.min(0, (90 - query.head_y_rotation) / 6)",
               0
             ],
             "0.0417": [
               2.5,
-              "math.min(0, -(query.head_y_rotation - 90) / 6)",
+              "math.min(0, (90 - query.head_y_rotation) / 6)",
               0
             ],
             "0.1667": [
               10,
-              "math.min(0, -(query.head_y_rotation - 90) / 6)",
+              "math.min(0, (90 - query.head_y_rotation) / 6)",
               0
             ]
           },

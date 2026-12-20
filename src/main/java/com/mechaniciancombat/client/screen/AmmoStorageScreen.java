@@ -48,42 +48,8 @@ public final class AmmoStorageScreen extends AbstractContainerScreen<AmmoStorage
 	 * {@code Provider} 接口，避免再给原版类加一个只用于注册的 mixin。
 	 */
 	public static void registerClientScreen() {
-		try {
-			// 生产环境会重映射类名/方法名，不能硬编码 register/Provider。
-			// 通过结构寻找：一个只含 create(handler, inventory, title) 的私有接口 + 接收它的静态方法。
-			Class<?> providerType = Arrays.stream(
-							net.minecraft.client.gui.screens.MenuScreens.class.getDeclaredClasses())
-					.filter(Class::isInterface)
-					.filter(type -> Arrays.stream(type.getDeclaredMethods())
-							.anyMatch(method -> "create".equals(method.getName())
-									|| method.getParameterCount() == 3))
-					.findFirst()
-					.orElseThrow(() -> new IllegalStateException("HandledScreens.Provider not found"));
-			Object provider = Proxy.newProxyInstance(
-					AmmoStorageScreen.class.getClassLoader(),
-					new Class<?>[]{providerType},
-					(proxy, method, args) -> {
-						if ("create".equals(method.getName())) {
-							return new AmmoStorageScreen(
-									(AmmoStorageScreenHandler) args[0],
-									(Inventory) args[1],
-									(Component) args[2]);
-						}
-						return null;
-					});
-			Method register = Arrays.stream(
-							net.minecraft.client.gui.screens.MenuScreens.class.getDeclaredMethods())
-					.filter(method -> method.getParameterCount() == 2)
-					.filter(method -> method.getParameterTypes()[0]
-							.isAssignableFrom(net.minecraft.world.inventory.MenuType.class))
-					.filter(method -> method.getParameterTypes()[1] == providerType)
-					.findFirst()
-					.orElseThrow(() -> new IllegalStateException("HandledScreens.register not found"));
-			register.setAccessible(true);
-			register.invoke(null, AmmoStorageScreenHandler.TYPE, provider);
-		} catch (Throwable t) {
-			com.mechaniciancombat.TkGun.LOGGER.error("[tkgun] 无法注册机械师弹药环屏幕", t);
-		}
+		net.minecraft.client.gui.screens.MenuScreens.register(
+				AmmoStorageScreenHandler.TYPE, AmmoStorageScreen::new);
 	}
 
 	@Override

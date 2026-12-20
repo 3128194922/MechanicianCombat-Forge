@@ -70,22 +70,35 @@ public final class ForgeClientBootstrap {
 
 	@SuppressWarnings({"rawtypes", "unchecked"})
 	private static void registerParticleProviders(RegisterParticleProvidersEvent event) {
+		TkGunClient.registerParticleFactories();
+		int registered = 0;
 		for (var entry : ParticleFactoryRegistry.getInstance().factories().entrySet()) {
 			ParticleFactoryRegistry.PendingParticleFactory factory = entry.getValue();
 			event.registerSpriteSet(entry.getKey(), sprites -> factory.create(sprites));
+			registered++;
 		}
+		com.mechaniciancombat.TkGun.LOGGER.info(
+				"[mechaniciancombat] Forge particle factories registered: {}", registered);
 	}
 
 	@SuppressWarnings({"rawtypes", "unchecked"})
 	private static void registerRenderers(EntityRenderersEvent.RegisterRenderers event) {
+		TkGunClient.registerRendererRegistries();
+		int entityRenderers = 0;
+		int blockEntityRenderers = 0;
 		for (var entry : EntityRendererRegistry.RENDERERS.entrySet()) {
 			event.registerEntityRenderer((EntityType) entry.getKey(),
 					(EntityRendererProvider) entry.getValue());
+			entityRenderers++;
 		}
 		for (var entry : BlockEntityRendererRegistry.RENDERERS.entrySet()) {
 			event.registerBlockEntityRenderer((BlockEntityType) entry.getKey(),
 					(BlockEntityRendererProvider) entry.getValue());
+			blockEntityRenderers++;
 		}
+		com.mechaniciancombat.TkGun.LOGGER.info(
+				"[mechaniciancombat] Forge renderers registered: entities={} blockEntities={}",
+				entityRenderers, blockEntityRenderers);
 	}
 
 	private static void addLayers(EntityRenderersEvent.AddLayers event) {

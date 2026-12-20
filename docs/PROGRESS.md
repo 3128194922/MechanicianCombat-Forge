@@ -1,5 +1,30 @@
 # 移植执行记录
 
+## 2026-12-20：0.8.5-r1614-pure TestClient 验收
+
+- 最终 JAR：`build/libs/MechanicianCombat-1.20.1-forge-0.8.5-r1614-pure.jar`，
+  SHA256 `29FFC5979D4C7E7EA7B1617FD3AACE69D8967210C47685790938FFE1B48A432E`；
+  已通过 `Tools\Deploy-Mod.ps1` 同步到开发客户端与 `TestClient`，两端哈希一致。
+- 静态验证：`gradlew.bat build --offline --console=plain --no-daemon` PASS；
+  `gradlew.bat runGameTestServer --offline --console=plain --no-daemon` 输出
+  `All 64 required tests passed :)`。
+- TestClient（Forge 47.4.28 / Java 17）实机验收全部 PASS：
+  - 完整主演示：38 次动画切换、`Focus_ready`/`Focus_shooting` 8 段、翻滚 2 次、滑铲 1 次、
+    11 次 `spawn=true` 真实出膛、`hoverFailures=0`、无 Mixin/渲染异常。
+  - 装备站/背包页/腰射演示：`EquipmentModificationScreen` 与
+    `EquipmentModificationScreenHandler` 实际打开；真实装填后静止/移动腰射各出膛 1 发。
+  - 猎矛炮台：炮台生成，`fireSequence=2`。
+  - 战旗：战旗生成，吸收/力量各 175 tick。
+  - 启动日志：`Forge renderers registered: entities=11 blockEntities=1`、
+    `Forge particle factories registered: 23`。
+- 本轮修复：Forge 渲染器/粒子注册前移到 `EntityRenderersEvent.RegisterRenderers` /
+  `RegisterParticleProvidersEvent`；`MenuScreens` 原生注册修复装备界面不显示；
+  ShoulderSurfing 5.x 事件钩子适配；GeckoLib/MCLib Molang 表达式改写；
+  生产 SRG 下 `AimMouseSensitivityMixin` 改为无参 `turnPlayer()V` + `@Shadow`。
+- 证据与限制见根目录 `Docs\MechanicianCombatForge-r1614移植与验收.md`、`Docs\Pitfalls.md`、
+  `Docs\Evidence\20261220-114541-testclient-main-demo\summary.json` 等。
+  仍未覆盖真人手动手感、多人远端同步和专用服务器全玩法回归。
+
 ## 当前状态（2026-10-26，Forge 47.4.28）
 
 > **最新交付基线**：Minecraft 1.20.1 / Forge 47.4.28 / Java 17.0.14；Curios API 5.11.1+1.20.1；正式 JAR `dist/MechanicianCombat-1.20.1-forge-0.1.0-porting.jar`，SHA-256 `015048C12297DC4E68A22B2A085386823B02B5FE369E0255E41B3941672B7A8D`，980,699 B。Java 17 下两次 `clean build gameTestModJar` 的主包与验收包哈希一致；ForgeGradle 连通性探测通过本机 7890 代理；专服两进程行为与存档重启验收 PASS。G/H 同哈希双客户端各自通过生产弹药环 64 枚 UI 回环、真实改装台核心/便携发射器点击装配与服务端 NBT 同步，且保存了专注动画帧。两端到达 demo tick 结束标记，但这不能证明翻滚/滑铲/射击实际生效。另有一名玩家的 Inventory NBT 经保存离服、专服进程重启及同身份重新加入后逐字一致。默认 Forge Early Display 在本机主显示器初始化失败；枪械灰白几何、真人输入质量、观察者同步、音效播放及菜单异常关闭/断线恢复仍未验证，因此**移植未完成**。
