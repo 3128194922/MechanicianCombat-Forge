@@ -4,6 +4,7 @@ import com.mechaniciancombat.TkGun;
 import com.mechaniciancombat.net.ProjectileImpactFxPayload;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.texture.OverlayTexture;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -117,7 +118,9 @@ public final class ProjectileImpactFxRenderer {
 						(float) point.z)
 				.color(255, 255, 255, alpha)
 				.uv(u, v)
+				.overlayCoords(OverlayTexture.NO_OVERLAY)
 				.uv2(LightTexture.FULL_BRIGHT)
+				.normal(0.0F, 1.0F, 0.0F)
 				.endVertex();
 	}
 }

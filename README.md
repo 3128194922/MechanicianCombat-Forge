@@ -98,6 +98,14 @@
 
 - `gradlew build --offline`（含静态资源、注册表与网络契约）通过。
 - `gradlew runGameTestServer --offline`：73/73 GameTest 通过。
+- `0.8.10-r1614-pure` 修复使用 `NEW_ENTITY` 的公告板缺少 overlay/normal，导致
+  `Not filled all elements of the vertex` 在渲染线程崩溃的问题；已补齐斩击、旋风、技能火花、
+  投射物命中、回旋攻击、背包锁定与动力剑火花共 7 个渲染器，并扩展
+  `VertexConsumerEndContract` 检查顶点元素完整性。最终 JAR SHA256
+  `526C3A6857172D9BF6A0B3C5CDA8EA367C5EA1F30BC086970D9AC1D620437AF7`，开发端与
+  `TestClient` 一致；`TestClient` 自动近战演示完整执行 310 tick，逐岚之剑命中并击杀目标，
+  日志无该顶点异常。证据：
+  `Docs\Evidence\20261222-083646-mechaniciancombat-0.8.10-vertex-fix\summary.json`。
 - `0.8.9-r1614-pure` 修复穿戴机械师盔甲后身体消失：Forge 1.20.1 的
   `VertexConsumer` 需要显式 `endVertex()`，补齐盔甲几何及审计出的同类遗漏共 13 处，
   新增 `VertexConsumerEndContract` 防回归；最终 JAR SHA256

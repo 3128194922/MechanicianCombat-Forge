@@ -12,6 +12,8 @@ import java.util.stream.Stream;
  * 1.20.1 的 {@code VertexConsumer} 需要显式 {@code endVertex()} 才会提交顶点。
  * 上游 1.21.1 的链式调用没有这一步，移植时必须保证每条 vertex 链都以
  * {@code endVertex()} 结束，否则模型/特效会静默不可见（盔甲身体消失即为此坑）。
+ * 使用 {@code NEW_ENTITY} 的公告板还必须写齐 overlay、亮度和 normal，
+ * 否则提交时会抛出 {@code Not filled all elements of the vertex}。
  */
 public final class VertexConsumerEndContract {
 	private VertexConsumerEndContract() {
@@ -31,11 +33,11 @@ public final class VertexConsumerEndContract {
 		}
 		if (!offenders.isEmpty()) {
 			throw new AssertionError(
-					"VertexConsumer chain missing endVertex() in Forge 1.20.1: "
+					"VertexConsumer chain contract violation in Forge 1.20.1: "
 							+ String.join(", ", offenders));
 		}
 		System.out.println(
-				"VertexConsumerEndContract: all vertex chains end with endVertex()");
+				"VertexConsumerEndContract: all vertex chains are complete");
 	}
 
 	private static void checkFile(Path file, List<String> offenders) {
@@ -45,6 +47,10 @@ public final class VertexConsumerEndContract {
 		} catch (IOException exception) {
 			throw new IllegalStateException("cannot read " + file, exception);
 		}
+		boolean usesNewEntityLayer =
+				source.contains("AnchorLockRenderLayers.create(")
+						|| source.contains(
+								"AnchorLockRenderLayers.createDepthTested(");
 		int searchFrom = 0;
 		while (true) {
 			int call = source.indexOf(".vertex(", searchFrom);
@@ -63,8 +69,21 @@ public final class VertexConsumerEndContract {
 				return;
 			}
 			String chain = source.substring(close + 1, semicolon);
+			List<String> missing = new ArrayList<>();
 			if (!chain.contains(".endVertex(")) {
-				offenders.add(relative(file) + ":" + lineOf(source, call));
+				missing.add("endVertex");
+			}
+			if (usesNewEntityLayer && chain.contains(".uv2(")) {
+				if (!chain.contains(".overlayCoords(")) {
+					missing.add("overlayCoords");
+				}
+				if (!chain.contains(".normal(")) {
+					missing.add("normal");
+				}
+			}
+			if (!missing.isEmpty()) {
+				offenders.add(relative(file) + ":" + lineOf(source, call)
+						+ " missing " + String.join("/", missing));
 			}
 			searchFrom = semicolon + 1;
 		}

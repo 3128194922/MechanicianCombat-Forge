@@ -632,3 +632,24 @@
   `Docs\Evidence\20261220-181700-armor-body-fix-0.8.9\summary.json`。
   `[构建 + 73/73 GameTest + TestClient 装备站预览/世界渲染/装备站实机已验证]`
 
+### 2026-12-22：修复 NEW_ENTITY 公告板顶点不完整（0.8.10）
+
+- 现象：`TestClient` 触发近战斩击反馈时，渲染线程抛出
+  `IllegalStateException: Not filled all elements of the vertex`，栈顶为
+  `SlashHitForegroundRenderer.vertex` 调用 `endVertex()`。
+- 根因：`AnchorLockRenderLayers.create/createDepthTested` 返回的 `entityTranslucent*`
+  使用 `NEW_ENTITY` 顶点格式，要求 `POSITION / COLOR / UV0 / overlay / uv2 / normal`；
+  0.8.9 批量补 `endVertex()` 时只提交了前四项与 `uv2`，漏写 `overlayCoords` 与 `normal`。
+  原 `VertexConsumerEndContract` 只检查 `endVertex()`，未检查字段完整性。
+- 修复：为 `SlashHitForegroundRenderer`、`BackpackLockOnParticleRenderer`、
+  `CycloneRenderer`、`KineticSwordSparkForegroundRenderer`、`ProjectileImpactFxRenderer`、
+  `RoundAttackRenderer`、`SkillSparkForegroundRenderer` 的公告板顶点补齐
+  `OverlayTexture.NO_OVERLAY` 与法线；契约测试改为同时检查 `AnchorLockRenderLayers`
+  调用方的 `overlayCoords` / `normal`，保留 `POSITION_COLOR` 遮罩顶点不受影响。
+- 验证状态：`gradlew build --offline` PASS（含 `verifyVertexConsumerEnd`）；最终 JAR SHA256
+  `526C3A6857172D9BF6A0B3C5CDA8EA367C5EA1F30BC086970D9AC1D620437AF7`，开发端与
+  `TestClient` 一致。`TestClient` 隔离桌面执行 `-Dtkgun.demoWeaponFx=1`，逐岚之剑实际命中
+  并击杀 4 个目标，演示完整执行 310 tick；日志无 `Not filled all elements` 或渲染线程致命异常。
+  证据：`Docs\Evidence\20261222-083646-mechaniciancombat-0.8.10-vertex-fix\summary.json`。
+  `[构建 + TestClient 自动近战命中/击杀实机已验证；未重跑 GameTest]`
+

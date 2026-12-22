@@ -3,6 +3,7 @@ package com.mechaniciancombat.client;
 import com.mechaniciancombat.TkGun;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.texture.OverlayTexture;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -107,7 +108,9 @@ public final class CycloneRenderer {
 						(float) point.z)
 				.color(255, 255, 255, 255)
 				.uv(u, v)
+				.overlayCoords(OverlayTexture.NO_OVERLAY)
 				.uv2(LightTexture.FULL_BRIGHT)
+				.normal(0.0F, 1.0F, 0.0F)
 				.endVertex();
 	}
 }
