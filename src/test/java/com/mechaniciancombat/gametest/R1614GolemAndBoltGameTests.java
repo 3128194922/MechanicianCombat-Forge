@@ -3,6 +3,8 @@ package com.mechaniciancombat.gametest;
 import com.google.common.collect.Multimap;
 import com.mechaniciancombat.entity.MoltenGolemEntity;
 import com.mechaniciancombat.entity.MoltenTridentEntity;
+import com.mechaniciancombat.item.MechanicianArmorItem;
+import com.mechaniciancombat.item.MechanicianUndersuitItem;
 import com.mechaniciancombat.item.MoltenTridentItem;
 import com.mechaniciancombat.registry.ModRegistries;
 import com.mojang.authlib.GameProfile;
@@ -27,6 +29,7 @@ import net.minecraft.world.entity.animal.Wolf;
 import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.item.EnchantedBookItem;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.item.enchantment.EnchantmentInstance;
 import net.minecraft.world.item.enchantment.Enchantments;
@@ -208,6 +211,33 @@ public final class R1614GolemAndBoltGameTests {
 		helper.assertTrue(EnchantmentHelper.getEnchantments(
 				projectile.getWeaponItem()).isEmpty(),
 				"thrown/gun-fired molten projectiles must strip enchantments");
+		helper.succeed();
+	}
+
+	@GameTest(template = "empty", timeoutTicks = 20)
+	public static void armorCleanupPreservesVanillaEnchantments(GameTestHelper helper) {
+		ItemStack vanilla = new ItemStack(Items.DIAMOND_CHESTPLATE);
+		EnchantmentHelper.setEnchantments(
+				Map.of(Enchantments.ALL_DAMAGE_PROTECTION, 4, Enchantments.UNBREAKING, 3), vanilla);
+
+		MechanicianArmorItem.stripEnchantments(vanilla);
+		MechanicianUndersuitItem.stripEnchantments(vanilla);
+		helper.assertTrue(
+				EnchantmentHelper.getItemEnchantmentLevel(Enchantments.ALL_DAMAGE_PROTECTION, vanilla) == 4
+						&& EnchantmentHelper.getItemEnchantmentLevel(Enchantments.UNBREAKING, vanilla) == 3,
+				"armor cleanup helpers must not strip enchantments from vanilla armor");
+
+		ItemStack mechanician = new ItemStack(ModRegistries.MECHANICIAN_CHESTPLATE.get());
+		EnchantmentHelper.setEnchantments(Map.of(Enchantments.ALL_DAMAGE_PROTECTION, 4), mechanician);
+		MechanicianArmorItem.stripEnchantments(mechanician);
+		helper.assertTrue(EnchantmentHelper.getEnchantments(mechanician).isEmpty(),
+				"mechanician armor must still strip its own illegal enchantments");
+
+		ItemStack undersuit = new ItemStack(ModRegistries.MECHANICIAN_UNDERSUIT.get());
+		EnchantmentHelper.setEnchantments(Map.of(Enchantments.ALL_DAMAGE_PROTECTION, 4), undersuit);
+		MechanicianUndersuitItem.stripEnchantments(undersuit);
+		helper.assertTrue(EnchantmentHelper.getEnchantments(undersuit).isEmpty(),
+				"mechanician undersuit must still strip its own illegal enchantments");
 		helper.succeed();
 	}
 

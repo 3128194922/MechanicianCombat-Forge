@@ -653,3 +653,25 @@
   证据：`Docs\Evidence\20261222-083646-mechaniciancombat-0.8.10-vertex-fix\summary.json`。
   `[构建 + TestClient 自动近战命中/击杀实机已验证；未重跑 GameTest]`
 
+### 2026-12-24：修复普通附魔盔甲穿戴后丢失附魔（0.8.11）
+
+- 现象：钻石胸甲在物品栏中保留 `protection 4 + unbreaking 3`，经 `/item replace` 穿入
+  `armor.chest` 后只剩 `Damage:0` 与自定义名称，附魔消失；服务端 `ServerPlayer` 实际槽栈
+  被改写，不是客户端 tooltip 显示问题。
+- 根因：`ArmorDamageReduction.onServerTick` 每 tick 把头、胸、腿、脚四个槽栈交给
+  `MechanicianUndersuitItem.stripEnchantments` 或 `MechanicianArmorItem.stripEnchantments`。
+  两个工具原本只检查 `stack == null || stack.isEmpty()`，没有检查物品类型，于是普通盔甲也
+  被删除 `Enchantments`、`StoredEnchantments` 与 `EnchantmentGlintOverride`。
+- 修复：两个静态清理函数分别要求 `stack.getItem() instanceof` 对应的机械师物品，保留
+  “机械师装备不可附魔”的原规则，不再触碰其他模组或原版盔甲。
+- 回归：`R1614GolemAndBoltGameTests.armorCleanupPreservesVanillaEnchantments` 验证普通钻石
+  胸甲经两个清理入口后保留保护 IV / 耐久 III，而机械师胸甲与底衣仍会被清空非法附魔。
+- 验证状态：`gradlew build --offline` PASS；`runGameTestServer --offline` 74/74 PASS；
+  最终 JAR SHA256 `AFAB4803A247C2A68771C351F8D210CEB247C4BF678DCA914048D18BED481E2C`，
+  开发端与 `TestClient` 一致。`TestClient` 隔离桌面实机探针在穿戴前、100 ms 后与 1 s 后
+  读取胸甲槽均为 `protection 4 + unbreaking 3`，终端 PASS；`isolatedDesktopReady=true`、
+  `focusOwnedByTest=false`。证据：
+  `Docs\Evidence\20261224-enchant-armor-fixed03\summary.json`。本包仍有既有
+  `camera_utils.js#4` KubeJS 错误，验证命令以 `-AllowKubeJsErrors` 放行并保留错误明细，
+  与本修复无关。`[构建 + 74/74 GameTest + TestClient 隔离桌面服务端槽栈实测通过]`
+

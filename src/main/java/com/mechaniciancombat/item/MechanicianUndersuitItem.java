@@ -159,7 +159,8 @@ public final class MechanicianUndersuitItem extends ArmorItem implements GeoItem
 	}
 
 	public static void stripEnchantments(ItemStack stack) {
-		if (stack == null || stack.isEmpty()) {
+		if (stack == null || !(stack.getItem() instanceof MechanicianUndersuitItem)
+				|| stack.isEmpty()) {
 			return;
 		}
 		StackNbt.update(stack, tag -> {

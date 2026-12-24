@@ -97,7 +97,16 @@
 ## 当前状态与验证结果
 
 - `gradlew build --offline`（含静态资源、注册表与网络契约）通过。
-- `gradlew runGameTestServer --offline`：73/73 GameTest 通过。
+- `gradlew runGameTestServer --offline`：74/74 GameTest 通过。
+- `0.8.11-r1614-pure` 修复普通附魔盔甲穿入装备槽后附魔被清空：护甲减伤 tick 会把四个
+  装备槽交给机械师装备的清理工具，两个 `stripEnchantments` 原本只检查非空，因而每 tick
+  删除任意盔甲的 `Enchantments` / `StoredEnchantments`。现加入 `MechanicianArmorItem` /
+  `MechanicianUndersuitItem` 类型门禁，只清理机械师装备自身的非法附魔；新增 GameTest
+  同时验证普通钻石胸甲保留保护 IV 与耐久 III、机械师装备仍持续清非法附魔。最终 JAR
+  SHA256 `AFAB4803A247C2A68771C351F8D210CEB247C4BF678DCA914048D18BED481E2C`，
+  开发端与 `TestClient` 一致；隔离桌面实机穿戴后读取 `ServerPlayer` 胸甲槽，Protection IV
+  与 Unbreaking III 均保留，`isolatedDesktopReady=true`、`focusOwnedByTest=false`。
+  证据：`Docs\Evidence\20261224-enchant-armor-fixed03\summary.json`。
 - `0.8.10-r1614-pure` 修复使用 `NEW_ENTITY` 的公告板缺少 overlay/normal，导致
   `Not filled all elements of the vertex` 在渲染线程崩溃的问题；已补齐斩击、旋风、技能火花、
   投射物命中、回旋攻击、背包锁定与动力剑火花共 7 个渲染器，并扩展
